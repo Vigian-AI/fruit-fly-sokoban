@@ -36,3 +36,19 @@ func TestCornerDeadlock(t *testing.T) {
 		t.Fatal("expected corner deadlock")
 	}
 }
+
+func TestBuiltInLevels(t *testing.T) {
+	for name := range Levels {
+		b, err := Load(name)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if len(b.InitialBoxes) == 0 {
+			t.Errorf("%s: level has no boxes", name)
+		}
+		if len(b.Targets) == 0 {
+			t.Errorf("%s: level has no targets", name)
+		}
+	}
+}

@@ -24,7 +24,7 @@ func main() {
 	}
 	switch os.Args[1] {
 	case "games":
-		fmt.Println("sokoban: level01, level02")
+		fmt.Println("sokoban: level01, level02, level03, level04, level05")
 	case "download":
 		downloadCommand(os.Args[2:])
 	case "train":

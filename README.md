@@ -23,6 +23,16 @@ go run ./cmd/fly eval -output-dir results
 go run ./cmd/fly play -output-dir results
 ```
 
+Level bawaan yang tersedia adalah `level01`, `level02`, `level03`, `level04`, dan
+`level05`. Gunakan `-level` untuk memilih level saat training, evaluasi, inspeksi fitur,
+atau bermain:
+
+```text
+go run ./cmd/fly train -level level03
+go run ./cmd/fly eval -level level04 -output-dir results
+go run ./cmd/fly play -level level05 -output-dir results
+```
+
 The connectome dataset can be downloaded automatically. This downloads the same three
 MaleCNS v1.0 Feather tables used by the original repository (about 1.1 GB):
 
@@ -74,6 +84,105 @@ Dengan demikian, agent didorong untuk menyelesaikan level dengan langkah sesedik
 mungkin dan menghindari deadlock. Reward yang digunakan adalah reward episode yang
 dihasilkan oleh implementasi saat ini; tidak ada reward shaping tambahan dari file
 konfigurasi.
+
+### State yang Diberikan kepada Agen
+
+State adalah gambaran kondisi papan pada satu waktu tertentu. Informasi ini
+digunakan agen untuk menentukan aksi berikutnya. State terdiri dari:
+
+- posisi pemain (*player*);
+- posisi seluruh box;
+- susunan dinding yang membatasi area permainan; dan
+- posisi target yang harus ditempati box.
+
+Dinding dan target merupakan bagian tetap dari level, sedangkan posisi pemain dan box
+berubah setelah setiap aksi. Karena itu, state berikutnya diperoleh setelah agen
+memilih aksi dan lingkungan menjalankan aturan pergerakan Sokoban. Agen tidak menerima
+solusi, urutan langkah, atau informasi tentang langkah masa depan; agen hanya
+menggunakan kondisi papan saat ini.
+
+Secara visual, level menggunakan simbol berikut:
+
+- `#` untuk dinding;
+- `.` untuk target kosong;
+- `$` untuk box;
+- `@` untuk pemain;
+- `*` untuk box yang berada di atas target; dan
+- `+` untuk pemain yang berada di atas target.
+
+Sebelum diproses oleh jaringan, state tidak diberikan kepada policy dalam bentuk
+karakter atau tampilan teks. State diubah menjadi empat channel biner berukuran sama
+dengan papan:
+
+1. channel dinding menandai sel yang merupakan dinding;
+2. channel target menandai sel tujuan;
+3. channel box menandai posisi setiap box; dan
+4. channel pemain menandai posisi pemain.
+
+Setiap sel pada channel bernilai aktif jika objek terkait berada di sel tersebut dan
+tidak aktif jika objek tidak berada di sana. Dengan representasi terpisah ini, box
+yang berada di atas target tetap dapat dikenali sebagai box sekaligus target, begitu
+juga pemain yang berada di atas target. Informasi empat channel kemudian dikodekan
+oleh retina dan frozen spiking network menjadi feature vector yang digunakan policy.
+
+Contoh state dari level yang tersedia:
+
+**Contoh 1: kondisi awal `level01`**
+
+```text
+#####
+# @ #
+# $ #
+# . #
+#####
+```
+
+Pada state ini, pemain berada di baris 2 kolom 3, box berada di baris 3 kolom 3,
+dan target berada di baris 4 kolom 3. Dinding mengelilingi area permainan. Jika aksi
+`Down` dipilih, pemain mendorong box ke bawah sehingga state berikutnya menjadi:
+
+```text
+#####
+#   #
+# @ #
+# * #
+#####
+```
+
+Simbol `*` menunjukkan box telah berada di atas target. Level selesai karena seluruh
+box sudah menempati target. Pada representasi channel, posisi dinding tetap sama,
+channel target tetap aktif di baris 4 kolom 3, channel box menjadi aktif di posisi
+yang sama, dan channel pemain berpindah dari baris 2 kolom 3 ke baris 3 kolom 3.
+
+**Contoh 2: kondisi awal `level02`**
+
+```text
+######
+# .  #
+# $$ #
+# . @#
+######
+```
+
+Level ini memiliki dua box dan dua target. Pemain berada di baris 4 kolom 5,
+sedangkan target berada di baris 2 kolom 2 dan baris 4 kolom 2. Dua box berada
+berdampingan di baris 3 kolom 3-4. Pada state ini, channel box memiliki dua sel aktif
+dan channel target memiliki dua sel aktif.
+
+**Contoh 3: box dan pemain berada di atas target**
+
+```text
+#####
+#   #
+# * #
+# + #
+#####
+```
+
+State ini menunjukkan dua kondisi khusus yang dipisahkan oleh channel: `*` berarti
+sel tersebut aktif pada channel target dan channel box, sedangkan `+` berarti sel
+tersebut aktif pada channel target dan channel pemain. Dengan demikian, jaringan
+tidak kehilangan informasi tentang objek yang menempati target.
 
 ### Proses Pengambilan Keputusan
 

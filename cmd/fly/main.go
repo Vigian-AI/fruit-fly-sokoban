@@ -28,6 +28,8 @@ func main() {
 		fmt.Printf("sokoban: %s\n", strings.Join(sokoban.LevelNames(), ", "))
 	case "download":
 		downloadCommand(os.Args[2:])
+	case "build":
+		buildCommand(os.Args[2:])
 	case "train":
 		trainCommand(os.Args[2:])
 	case "eval":
@@ -41,7 +43,7 @@ func main() {
 	}
 }
 
-func usage() { fmt.Println("fly {games|download|features|train|eval|play} [options]") }
+func usage() { fmt.Println("fly {games|download|build|features|train|eval|play} [options]") }
 
 func downloadCommand(args []string) {
 	fs := flag.NewFlagSet("download", flag.ExitOnError)
@@ -51,6 +53,28 @@ func downloadCommand(args []string) {
 		fatal(fmt.Errorf("download connectome dataset: %w", err))
 	}
 	fmt.Printf("connectome tables are ready in %s\n", *dir)
+}
+
+func buildCommand(args []string) {
+	fs := flag.NewFlagSet("build", flag.ExitOnError)
+	rawDir := fs.String("raw-dir", "data/raw", "directory containing the MaleCNS feather tables")
+	graphDir := fs.String("graph-dir", "data/connectome", "output directory for graph.bin and meta.json")
+	minSynapses := fs.Int64("min-synapses", 3, "minimum synapse count per directed edge")
+	gain := fs.Float64("synaptic-gain", 2.5, "synaptic weight gain scaling")
+	fs.Parse(args)
+	cfg := connectome.DefaultBuildConfig(*rawDir, *graphDir)
+	cfg.MinSynapses = *minSynapses
+	cfg.SynapticGain = float32(*gain)
+	start := time.Now()
+	g, meta, err := connectome.Build(cfg)
+	if err != nil {
+		fatal(fmt.Errorf("build connectome graph: %w", err))
+	}
+	fmt.Printf("built FLYGRAPH2 in %s: neurons=%d connections=%d sensor_pools=[%d,%d] readout=%d out=%s\n",
+		time.Since(start).Round(time.Millisecond),
+		meta.Neurons, meta.Connections,
+		len(g.SensorPools[0]), len(g.SensorPools[1]),
+		len(g.Readout), *graphDir)
 }
 
 type commonFlags struct {
@@ -74,7 +98,7 @@ func common(fs *flag.FlagSet) commonFlags {
 		maxSteps: fs.Int("max-steps", 100, "episode step limit"),
 		out:      fs.String("output-dir", "results", "output directory"),
 		config:   fs.String("config", "configs/default.json", "configuration file (reserved for experiment metadata)"),
-		mode:     fs.String("network-mode", "lightweight", "network mode: lightweight or connectome"),
+		mode:     fs.String("network-mode", "connectome", "network mode: connectome or lightweight"),
 		graphDir: fs.String("graph-dir", "data/connectome", "directory containing graph.bin and meta.json"),
 	}
 }

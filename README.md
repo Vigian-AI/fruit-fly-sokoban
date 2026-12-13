@@ -1,14 +1,16 @@
 # Sokoban Fruit Fly
 
-This project implements a single Sokoban agent whose observations are encoded by a
-frozen Fruit-Fly-inspired spiking network and whose four-action linear policy is
-trained with on-policy REINFORCE and an internal value baseline.
+This project implements a Sokoban Reinforcement Learning agent whose observations are
+encoded by the **FlyEM MaleCNS v1.0** *Drosophila melanogaster* connectome (`gs://flyem-male-cns`,
+Janelia FlyEM / Google Research) and whose four-action linear policy is trained with
+on-policy REINFORCE and an internal value baseline.
 
-The lightweight network is an engineering simulation inspired by fruit-fly neural
-processing; it is not a biological connectome. It uses seeded random synaptic weights
-and leaky integrate-and-fire neurons. The optional connectome mode reads the original
-repository's `FLYGRAPH2` graph and `meta.json`; its wiring and weights are frozen. In
-both modes only the policy and its baseline learn.
+By default (`-network-mode connectome`), the agent uses the frozen `FLYGRAPH2` biological
+connectome (`data/connectome/graph.bin` and `meta.json`): 164,606 traced neurons,
+neurotransmitter-signed synaptic weights, R1-R6 & R8 photoreceptor sensor pools, and 1,024
+readout neurons (512 descending + 512 VNC motor). An optional `-network-mode lightweight`
+flag falls back to a seeded random LIF spiking network. In both modes, only the policy and
+value baseline learn.
 
 ## Run
 
@@ -17,6 +19,7 @@ go test ./...
 go vet ./...
 go run ./cmd/fly games
 go run ./cmd/fly download -raw-dir data/raw
+go run ./cmd/fly build -raw-dir data/raw -graph-dir data/connectome
 go run ./cmd/fly features -level level01
 go run ./cmd/fly train -episodes 100 -output-dir results
 go run ./cmd/fly eval -output-dir results
@@ -36,27 +39,19 @@ go run ./cmd/fly eval -levels all -output-dir results
 go run ./cmd/fly play -level level05 -output-dir results
 ```
 
-The connectome dataset can be downloaded automatically. This downloads the same three
-MaleCNS v1.0 Feather tables used by the original repository (about 1.1 GB):
+The MaleCNS v1.0 connectome tables (about 1.1 GB) can be downloaded and compiled into
+`data/connectome/graph.bin` + `meta.json` directly from this repository:
 
 ```text
 go run ./cmd/fly download -raw-dir data/raw
+go run ./cmd/fly build -raw-dir data/raw -graph-dir data/connectome
+go run ./cmd/fly features -level level01
+go run ./cmd/fly train -level level01 -episodes 100 -output-dir results
 ```
 
-The downloader validates the remote size, writes to a temporary file, and only
-publishes a completed file. Existing files with the expected size are skipped. It
-does not run implicitly during training.
-
-To use the same MaleCNS connectome graph format as the reference repository, build
-`graph.bin` and `meta.json` from those tables with the original repository's `fly build`
-(or its equivalent build step), then select the connectome explicitly:
-
-```text
-go run ./cmd/fly download -raw-dir ..\fruit-fly\data\raw
-go run ..\fruit-fly\cmd\fly build
-go run ./cmd/fly features -network-mode connectome -graph-dir ..\fruit-fly\data\processed
-go run ./cmd/fly train -network-mode connectome -graph-dir ..\fruit-fly\data\processed
-```
+The downloader validates the remote size, writes to a temporary file, and only publishes
+a completed file. Existing files with the expected size are skipped. `fly build` streams
+the three MaleCNS Feather tables into the `FLYGRAPH2` sparse graph format.
 
 Training writes `training.csv`, `training.json`, and `checkpoint.json`. The command
 line currently uses the built-in levels in `internal/games/sokoban/levels.go`; the

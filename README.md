@@ -23,9 +23,8 @@ go run ./cmd/fly eval -output-dir results
 go run ./cmd/fly play -output-dir results
 ```
 
-Level bawaan yang tersedia adalah `level01`, `level02`, `level03`, `level04`, dan
-`level05`. Gunakan `-level` untuk memilih level saat training, evaluasi, inspeksi fitur,
-atau bermain:
+Level bawaan yang tersedia adalah `level01` sampai `level12`. Gunakan `-level` untuk
+memilih level saat training, evaluasi, inspeksi fitur, atau bermain:
 
 ```text
 go run ./cmd/fly train -level level03

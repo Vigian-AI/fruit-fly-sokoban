@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"sokoban-fruit-fly/internal/connectome"
@@ -24,7 +26,12 @@ func main() {
 	}
 	switch os.Args[1] {
 	case "games":
-		fmt.Println("sokoban: level01, level02, level03, level04, level05")
+		levels := make([]string, 0, len(sokoban.Levels))
+		for name := range sokoban.Levels {
+			levels = append(levels, name)
+		}
+		sort.Strings(levels)
+		fmt.Printf("sokoban: %s\n", strings.Join(levels, ", "))
 	case "download":
 		downloadCommand(os.Args[2:])
 	case "train":

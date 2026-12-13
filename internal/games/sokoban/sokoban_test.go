@@ -38,6 +38,9 @@ func TestCornerDeadlock(t *testing.T) {
 }
 
 func TestBuiltInLevels(t *testing.T) {
+	if len(Levels) != 12 {
+		t.Fatalf("expected 12 built-in levels, got %d", len(Levels))
+	}
 	for name := range Levels {
 		b, err := Load(name)
 		if err != nil {

@@ -1,6 +1,9 @@
 package sokoban
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+)
 
 var Levels = map[string]string{
 	"level01": "#####\n# @ #\n# $ #\n# . #\n#####",
@@ -23,4 +26,13 @@ func Load(name string) (Board, error) {
 		return Board{}, fmt.Errorf("unknown level %q", name)
 	}
 	return Parse(text)
+}
+
+func LevelNames() []string {
+	names := make([]string, 0, len(Levels))
+	for name := range Levels {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }

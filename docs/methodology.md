@@ -5,10 +5,15 @@ all box coordinates; actions are up, down, left, and right. A transition moves t
 player, optionally pushing one box. A solved state has every box on a target. A
 deadlocked corner or the step limit terminates an unsuccessful episode.
 
-The retina uses four fixed channels per board cell: walls, targets, boxes, and player.
-The frozen network projects those inputs through seeded synapses and integrates them
-with leaky integrate-and-fire neurons for several ticks. Spike frequency is the
-fixed-dimensional feature vector.
+The retina uses four channels per board cell: walls, targets, boxes, and player, sized
+dynamically from each level's `Board.Width` and `Board.Height` rather than statically
+fixed at network initialization. In lightweight mode, the frozen network generates
+deterministic seeded synaptic weights indexed by `(neuron, channel, row, col)` and scaled
+by `1 / sqrt(width * height * 4)`, integrating them with leaky integrate-and-fire neurons
+from resting potential for several ticks. In connectome mode, photoreceptor sensor pools
+are partitioned dynamically according to the active board's cell count. In both modes,
+spike frequency is the fixed-dimensional feature vector, allowing a single policy to train
+and evaluate across multiple levels of different dimensions.
 
 The policy is `z = W x + b`, followed by a numerically stable masked softmax. The
 baseline is a separate linear value head `V(x)`. For each on-policy episode:

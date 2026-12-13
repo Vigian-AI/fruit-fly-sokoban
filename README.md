@@ -23,12 +23,16 @@ go run ./cmd/fly eval -output-dir results
 go run ./cmd/fly play -output-dir results
 ```
 
-Level bawaan yang tersedia adalah `level01` sampai `level12`. Gunakan `-level` untuk
-memilih level saat training, evaluasi, inspeksi fitur, atau bermain:
+Level bawaan yang tersedia adalah `level01` sampai `level12`. Gunakan `-level` atau
+`-levels` untuk memilih satu level, beberapa level (dipisahkan koma), atau `all` saat
+training, evaluasi, inspeksi fitur, atau bermain. Ukuran papan dibaca secara dinamis
+mengikuti masing-masing level (tidak diinisialisasi statis):
 
 ```text
 go run ./cmd/fly train -level level03
-go run ./cmd/fly eval -level level04 -output-dir results
+go run ./cmd/fly train -levels level01,level02,level03 -episodes 300 -output-dir results
+go run ./cmd/fly train -levels all -episodes 600 -output-dir results
+go run ./cmd/fly eval -levels all -output-dir results
 go run ./cmd/fly play -level level05 -output-dir results
 ```
 

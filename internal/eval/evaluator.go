@@ -9,6 +9,7 @@ import (
 )
 
 type Result struct {
+	Level       string  `json:"level,omitempty"`
 	Success     bool    `json:"success"`
 	Reward      float64 `json:"reward"`
 	Steps       int     `json:"steps"`
@@ -20,7 +21,7 @@ func Run(board sokoban.Board, p *readout.Policy, f *features.Extractor, max int)
 	reward := 0.0
 	start := time.Now()
 	for step := 0; step < max; step++ {
-		x, e := f.Extract(s)
+		x, e := f.Extract(board, s)
 		if e != nil {
 			return Result{}, e
 		}
@@ -49,10 +50,10 @@ func Run(board sokoban.Board, p *readout.Policy, f *features.Extractor, max int)
 		}
 		s = next
 		if board.Won(s) {
-			return Result{true, reward + 100, step + 1, time.Since(start).Milliseconds()}, nil
+			return Result{Success: true, Reward: reward + 100, Steps: step + 1, InferenceMS: time.Since(start).Milliseconds()}, nil
 		}
 		if board.Deadlocked(s) {
-			return Result{false, reward - 10, step + 1, time.Since(start).Milliseconds()}, nil
+			return Result{Success: false, Reward: reward - 10, Steps: step + 1, InferenceMS: time.Since(start).Milliseconds()}, nil
 		}
 	}
 	return Result{Reward: reward, Steps: max, InferenceMS: time.Since(start).Milliseconds()}, nil

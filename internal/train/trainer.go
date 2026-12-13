@@ -22,8 +22,15 @@ type Config struct {
 	Seed         int64   `json:"seed"`
 	Neurons      int     `json:"neurons"`
 }
+
+type Level struct {
+	Name  string
+	Board sokoban.Board
+}
+
 type Metric struct {
 	Episode    int     `json:"episode"`
+	Level      string  `json:"level,omitempty"`
 	Reward     float64 `json:"reward"`
 	Steps      int     `json:"steps"`
 	Success    bool    `json:"success"`
@@ -34,7 +41,8 @@ type Metric struct {
 
 type Trainer struct {
 	Board     sokoban.Board
-	Extractor func(sokoban.State) ([]float64, error)
+	Levels    []Level
+	Extractor func(sokoban.Board, sokoban.State) ([]float64, error)
 	Policy    *readout.Policy
 	Config    Config
 }
@@ -49,6 +57,16 @@ func Legal(b sokoban.Board, s sokoban.State) []game.Action {
 	return out
 }
 
+func (t *Trainer) resolvedLevels() ([]Level, error) {
+	if len(t.Levels) > 0 {
+		return t.Levels, nil
+	}
+	if t.Board.Width > 0 && t.Board.Height > 0 {
+		return []Level{{Board: t.Board}}, nil
+	}
+	return nil, fmt.Errorf("at least one level is required")
+}
+
 func (t *Trainer) Run(output string) ([]Metric, error) {
 	if t.Config.Episodes <= 0 {
 		return nil, fmt.Errorf("episodes must be positive")
@@ -56,21 +74,27 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 	if t.Config.MaxSteps <= 0 {
 		return nil, fmt.Errorf("max_steps must be positive")
 	}
+	levels, err := t.resolvedLevels()
+	if err != nil {
+		return nil, err
+	}
 	rng := randSource(t.Config.Seed)
 	metrics := make([]Metric, 0, t.Config.Episodes)
 	for ep := 1; ep <= t.Config.Episodes; ep++ {
 		start := time.Now()
-		state := t.Board.Start()
+		lvl := levels[(ep-1)%len(levels)]
+		board := lvl.Board
+		state := board.Start()
 		transitions := []readout.Transition{}
 		reward := 0.0
 		steps := 0
 		success, deadlock, timeout := false, false, false
 		for step := 0; step < t.Config.MaxSteps; step++ {
-			x, e := t.Extractor(state)
+			x, e := t.Extractor(board, state)
 			if e != nil {
 				return nil, e
 			}
-			legal := Legal(t.Board, state)
+			legal := Legal(board, state)
 			if len(legal) == 0 {
 				deadlock = true
 				reward -= 10
@@ -82,7 +106,7 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 			}
 			a := readout.Sample(probs, legal, rng)
 			transitions = append(transitions, readout.Transition{Features: x, Action: a, Probs: probs, Value: t.Policy.Value(x)})
-			next, moved, e := t.Board.Step(state, a)
+			next, moved, e := board.Step(state, a)
 			if e != nil {
 				return nil, e
 			}
@@ -92,14 +116,14 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 			} else {
 				reward -= 1
 			}
-			if t.Board.Won(next) {
+			if board.Won(next) {
 				reward += 100
 				success = true
 				state = next
 				break
 			}
 			state = next
-			if t.Board.Deadlocked(state) {
+			if board.Deadlocked(state) {
 				reward -= 10
 				deadlock = true
 				break
@@ -114,7 +138,16 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 			ret *= t.Config.Gamma
 		}
 		t.Policy.Update(transitions, t.Config.LearningRate, t.Config.Gamma)
-		metrics = append(metrics, Metric{ep, reward, steps, success, deadlock, timeout, time.Since(start).Milliseconds()})
+		metrics = append(metrics, Metric{
+			Episode:    ep,
+			Level:      lvl.Name,
+			Reward:     reward,
+			Steps:      steps,
+			Success:    success,
+			Deadlock:   deadlock,
+			Timeout:    timeout,
+			DurationMS: time.Since(start).Milliseconds(),
+		})
 	}
 	if err := os.MkdirAll(output, 0755); err != nil {
 		return nil, err
@@ -125,9 +158,9 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 	}
 	defer f.Close()
 	w := csv.NewWriter(f)
-	_ = w.Write([]string{"episode", "reward", "steps", "success", "deadlock", "timeout", "duration_ms"})
+	_ = w.Write([]string{"episode", "level", "reward", "steps", "success", "deadlock", "timeout", "duration_ms"})
 	for _, m := range metrics {
-		_ = w.Write([]string{fmt.Sprint(m.Episode), fmt.Sprint(m.Reward), fmt.Sprint(m.Steps), fmt.Sprint(m.Success), fmt.Sprint(m.Deadlock), fmt.Sprint(m.Timeout), fmt.Sprint(m.DurationMS)})
+		_ = w.Write([]string{fmt.Sprint(m.Episode), m.Level, fmt.Sprint(m.Reward), fmt.Sprint(m.Steps), fmt.Sprint(m.Success), fmt.Sprint(m.Deadlock), fmt.Sprint(m.Timeout), fmt.Sprint(m.DurationMS)})
 	}
 	w.Flush()
 	if e = w.Error(); e != nil {

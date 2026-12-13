@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"sokoban-fruit-fly/internal/config"
 	"sokoban-fruit-fly/internal/connectome"
 	"sokoban-fruit-fly/internal/download"
 	"sokoban-fruit-fly/internal/eval"
@@ -45,9 +46,46 @@ func main() {
 
 func usage() { fmt.Println("fly {games|download|build|features|train|eval|play} [options]") }
 
+func extractConfigPath(args []string) string {
+	path := config.DefaultPath
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		if arg == "-config" || arg == "--config" {
+			if i+1 < len(args) {
+				path = args[i+1]
+				i++
+			}
+			continue
+		}
+		if v, ok := strings.CutPrefix(arg, "-config="); ok {
+			path = v
+		} else if v, ok := strings.CutPrefix(arg, "--config="); ok {
+			path = v
+		}
+	}
+	return path
+}
+
+func loadCommandConfig(args []string) (string, config.Config, error) {
+	path := extractConfigPath(args)
+	cfg, err := config.Load(path)
+	if err != nil {
+		return "", config.Config{}, err
+	}
+	return path, cfg, nil
+}
+
 func downloadCommand(args []string) {
+	cfgPath, cfg, err := loadCommandConfig(args)
+	if err != nil {
+		fatal(err)
+	}
 	fs := flag.NewFlagSet("download", flag.ExitOnError)
-	dir := fs.String("raw-dir", "data/raw", "directory for the MaleCNS feather tables")
+	_ = fs.String("config", cfgPath, "path to JSON configuration file")
+	dir := fs.String("raw-dir", cfg.RawDir, "directory for the MaleCNS feather tables")
 	fs.Parse(args)
 	if err := download.All(*dir); err != nil {
 		fatal(fmt.Errorf("download connectome dataset: %w", err))
@@ -56,11 +94,16 @@ func downloadCommand(args []string) {
 }
 
 func buildCommand(args []string) {
+	cfgPath, appCfg, err := loadCommandConfig(args)
+	if err != nil {
+		fatal(err)
+	}
 	fs := flag.NewFlagSet("build", flag.ExitOnError)
-	rawDir := fs.String("raw-dir", "data/raw", "directory containing the MaleCNS feather tables")
-	graphDir := fs.String("graph-dir", "data/connectome", "output directory for graph.bin and meta.json")
-	minSynapses := fs.Int64("min-synapses", 3, "minimum synapse count per directed edge")
-	gain := fs.Float64("synaptic-gain", 2.5, "synaptic weight gain scaling")
+	_ = fs.String("config", cfgPath, "path to JSON configuration file")
+	rawDir := fs.String("raw-dir", appCfg.RawDir, "directory containing the MaleCNS feather tables")
+	graphDir := fs.String("graph-dir", appCfg.GraphDir, "output directory for graph.bin and meta.json")
+	minSynapses := fs.Int64("min-synapses", appCfg.MinSynapses, "minimum synapse count per directed edge")
+	gain := fs.Float64("synaptic-gain", appCfg.SynapticGain, "synaptic weight gain scaling")
 	fs.Parse(args)
 	cfg := connectome.DefaultBuildConfig(*rawDir, *graphDir)
 	cfg.MinSynapses = *minSynapses
@@ -87,19 +130,21 @@ type commonFlags struct {
 	config   *string
 	mode     *string
 	graphDir *string
+	ticks    *int
 }
 
-func common(fs *flag.FlagSet) commonFlags {
+func common(fs *flag.FlagSet, cfgPath string, cfg config.Config) commonFlags {
 	return commonFlags{
-		level:    fs.String("level", "level01", "level name, comma-separated level names, or all"),
+		level:    fs.String("level", cfg.Level, "level name, comma-separated level names, or all"),
 		levels:   fs.String("levels", "", "optional alias for -level (comma-separated level names or all)"),
-		neurons:  fs.Int("neurons", 64, "number of simulated neurons"),
-		seed:     fs.Int64("seed", 1, "random seed"),
-		maxSteps: fs.Int("max-steps", 100, "episode step limit"),
-		out:      fs.String("output-dir", "results", "output directory"),
-		config:   fs.String("config", "configs/default.json", "configuration file (reserved for experiment metadata)"),
-		mode:     fs.String("network-mode", "connectome", "network mode: connectome or lightweight"),
-		graphDir: fs.String("graph-dir", "data/connectome", "directory containing graph.bin and meta.json"),
+		neurons:  fs.Int("neurons", cfg.Neurons, "number of simulated neurons"),
+		seed:     fs.Int64("seed", cfg.Seed, "random seed"),
+		maxSteps: fs.Int("max-steps", cfg.MaxSteps, "episode step limit"),
+		out:      fs.String("output-dir", cfg.OutputDir, "output directory"),
+		config:   fs.String("config", cfgPath, "path to JSON configuration file"),
+		mode:     fs.String("network-mode", cfg.NetworkMode, "network mode: connectome or lightweight"),
+		graphDir: fs.String("graph-dir", cfg.GraphDir, "directory containing graph.bin and meta.json"),
+		ticks:    fs.Int("connectome-ticks", cfg.ConnectomeTicks, "simulation ticks for connectome mode"),
 	}
 }
 
@@ -147,7 +192,7 @@ func loadLevels(levelSpec, levelsSpec string) ([]train.Level, error) {
 	return out, nil
 }
 
-func extractor(seed int64, neurons int, mode, graphDir string) (*features.Extractor, error) {
+func extractor(seed int64, neurons int, mode, graphDir string, ticks int) (*features.Extractor, error) {
 	if mode == "lightweight" {
 		return features.New(seed, neurons), nil
 	}
@@ -158,21 +203,25 @@ func extractor(seed int64, neurons int, mode, graphDir string) (*features.Extrac
 	if err != nil {
 		return nil, err
 	}
-	return features.NewConnectome(g, 48)
+	return features.NewConnectome(g, ticks)
 }
 
 func trainCommand(args []string) {
+	cfgPath, appCfg, err := loadCommandConfig(args)
+	if err != nil {
+		fatal(err)
+	}
 	fs := flag.NewFlagSet("train", flag.ExitOnError)
-	cf := common(fs)
-	episodes := fs.Int("episodes", 100, "training episodes")
-	lr := fs.Float64("learning-rate", 0.01, "policy learning rate")
-	gamma := fs.Float64("gamma", 0.99, "discount factor")
+	cf := common(fs, cfgPath, appCfg)
+	episodes := fs.Int("episodes", appCfg.Episodes, "training episodes")
+	lr := fs.Float64("learning-rate", appCfg.LearningRate, "policy learning rate")
+	gamma := fs.Float64("gamma", appCfg.Gamma, "discount factor")
 	fs.Parse(args)
 	levels, e := loadLevels(*cf.level, *cf.levels)
 	if e != nil {
 		fatal(e)
 	}
-	f, e := extractor(*cf.seed, *cf.neurons, *cf.mode, *cf.graphDir)
+	f, e := extractor(*cf.seed, *cf.neurons, *cf.mode, *cf.graphDir, *cf.ticks)
 	if e != nil {
 		fatal(e)
 	}
@@ -193,14 +242,18 @@ func trainCommand(args []string) {
 }
 
 func evalCommand(args []string) {
+	cfgPath, appCfg, err := loadCommandConfig(args)
+	if err != nil {
+		fatal(err)
+	}
 	fs := flag.NewFlagSet("eval", flag.ExitOnError)
-	cf := common(fs)
+	cf := common(fs, cfgPath, appCfg)
 	fs.Parse(args)
 	levels, e := loadLevels(*cf.level, *cf.levels)
 	if e != nil {
 		fatal(e)
 	}
-	f, e := extractor(*cf.seed, *cf.neurons, *cf.mode, *cf.graphDir)
+	f, e := extractor(*cf.seed, *cf.neurons, *cf.mode, *cf.graphDir, *cf.ticks)
 	if e != nil {
 		fatal(e)
 	}
@@ -232,14 +285,18 @@ func evalCommand(args []string) {
 }
 
 func featuresCommand(args []string) {
+	cfgPath, appCfg, err := loadCommandConfig(args)
+	if err != nil {
+		fatal(err)
+	}
 	fs := flag.NewFlagSet("features", flag.ExitOnError)
-	cf := common(fs)
+	cf := common(fs, cfgPath, appCfg)
 	fs.Parse(args)
 	levels, e := loadLevels(*cf.level, *cf.levels)
 	if e != nil {
 		fatal(e)
 	}
-	f, e := extractor(*cf.seed, *cf.neurons, *cf.mode, *cf.graphDir)
+	f, e := extractor(*cf.seed, *cf.neurons, *cf.mode, *cf.graphDir, *cf.ticks)
 	if e != nil {
 		fatal(e)
 	}
@@ -253,14 +310,18 @@ func featuresCommand(args []string) {
 }
 
 func playCommand(args []string) {
+	cfgPath, appCfg, err := loadCommandConfig(args)
+	if err != nil {
+		fatal(err)
+	}
 	fs := flag.NewFlagSet("play", flag.ExitOnError)
-	cf := common(fs)
+	cf := common(fs, cfgPath, appCfg)
 	fs.Parse(args)
 	levels, e := loadLevels(*cf.level, *cf.levels)
 	if e != nil {
 		fatal(e)
 	}
-	f, e := extractor(*cf.seed, *cf.neurons, *cf.mode, *cf.graphDir)
+	f, e := extractor(*cf.seed, *cf.neurons, *cf.mode, *cf.graphDir, *cf.ticks)
 	if e != nil {
 		fatal(e)
 	}

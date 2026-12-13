@@ -1,8 +1,16 @@
 {
-  "episodes": 100,
-  "max_steps": 100,
-  "learning_rate": 0.01,
+  "level": "level01,level02,level03,level04,level06,level08",
+  "network_mode": "connectome",
+  "raw_dir": "data/raw",
+  "graph_dir": "data/connectome",
+  "output_dir": "results",
+  "episodes": 300,
+  "max_steps": 100000,
+  "learning_rate": 0.0005,
   "gamma": 0.99,
   "seed": 1,
-  "neurons": 64
+  "neurons": 64,
+  "connectome_ticks": 48,
+  "min_synapses": 3,
+  "synaptic_gain": 2.5
 }

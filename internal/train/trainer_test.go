@@ -128,3 +128,56 @@ func TestTrainerAntiLoopStopsOscillation(t *testing.T) {
 		t.Fatalf("expected eval anti-loop to stop early, got %+v", res)
 	}
 }
+
+func TestTrainerStabilizedFeaturesShapingBatchAndRandomEval(t *testing.T) {
+	b, err := sokoban.Load("level06")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := features.New(1, 32)
+	policy := readout.New(ext.Dimension())
+	outDir := t.TempDir()
+
+	trainer := &train.Trainer{
+		Levels:    []train.Level{{Name: "level06", Board: b}},
+		Extractor: ext.Extract,
+		Policy:    policy,
+		Config: train.Config{
+			Episodes:           12,
+			MaxSteps:           40,
+			MaxStateVisits:     12,
+			LearningRate:       0.01,
+			Gamma:              0.99,
+			Seed:               1,
+			Neurons:            32,
+			ShapingScale:       2.0,
+			NormalizeFeatures:  true,
+			NormalizeAdvantage: true,
+			BatchEpisodes:      4,
+			EntropyCoef:        0.01,
+			TempStart:          2.0,
+			TempEnd:            0.5,
+		},
+	}
+	metrics, err := trainer.Run(outDir)
+	if err != nil {
+		t.Fatalf("stabilized train failed: %v", err)
+	}
+	if len(metrics) != 12 {
+		t.Fatalf("got %d metrics, want 12", len(metrics))
+	}
+	if policy.Normalizer == nil || policy.Normalizer.Count < 2 {
+		t.Fatalf("expected populated normalizer after training, got %+v", policy.Normalizer)
+	}
+	if policy.Normalizer.ActiveCount() == 0 {
+		t.Fatal("expected at least one active feature dimension")
+	}
+
+	rb, err := eval.RunRandom(b, 40, 1, 10)
+	if err != nil {
+		t.Fatalf("RunRandom failed: %v", err)
+	}
+	if rb.Episodes != 10 || rb.SuccessRate < 0 || rb.SuccessRate > 1 {
+		t.Fatalf("unexpected random baseline result: %+v", rb)
+	}
+}

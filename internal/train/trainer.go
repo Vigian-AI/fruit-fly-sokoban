@@ -14,16 +14,24 @@ import (
 	"sokoban-fruit-fly/internal/readout"
 )
 
-const DefaultMaxStateVisits = 4
+const DefaultMaxStateVisits = 12
 
 type Config struct {
-	Episodes       int     `json:"episodes"`
-	MaxSteps       int     `json:"max_steps"`
-	MaxStateVisits int     `json:"max_state_visits,omitempty"`
-	LearningRate   float64 `json:"learning_rate"`
-	Gamma          float64 `json:"gamma"`
-	Seed           int64   `json:"seed"`
-	Neurons        int     `json:"neurons"`
+	Episodes           int     `json:"episodes"`
+	MaxSteps           int     `json:"max_steps"`
+	MaxStateVisits     int     `json:"max_state_visits,omitempty"`
+	LearningRate       float64 `json:"learning_rate"`
+	Gamma              float64 `json:"gamma"`
+	Seed               int64   `json:"seed"`
+	Neurons            int     `json:"neurons"`
+	ShapingScale       float64 `json:"shaping_scale,omitempty"`
+	NormalizeFeatures  bool    `json:"normalize_features,omitempty"`
+	TopKFeatures       int     `json:"top_k_features,omitempty"`
+	NormalizeAdvantage bool    `json:"normalize_advantage,omitempty"`
+	BatchEpisodes      int     `json:"batch_episodes,omitempty"`
+	EntropyCoef        float64 `json:"entropy_coef,omitempty"`
+	TempStart          float64 `json:"temp_start,omitempty"`
+	TempEnd            float64 `json:"temp_end,omitempty"`
 }
 
 type Level struct {
@@ -86,10 +94,34 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 	if maxStateVisits <= 0 {
 		maxStateVisits = DefaultMaxStateVisits
 	}
+	batchEpisodes := t.Config.BatchEpisodes
+	if batchEpisodes <= 0 {
+		batchEpisodes = 1
+	}
+
+	normSeen := map[string]bool{}
+	if t.Config.NormalizeFeatures {
+		if t.Policy.Normalizer == nil {
+			t.Policy.Normalizer = readout.NewNormalizer(t.Policy.Dimension, t.Config.TopKFeatures)
+		}
+		if err := t.warmupNormalizer(levels, normSeen); err != nil {
+			return nil, err
+		}
+	}
+
+	updateOpts := readout.UpdateOptions{
+		NormalizeAdvantage: t.Config.NormalizeAdvantage,
+		EntropyCoef:        t.Config.EntropyCoef,
+	}
+
 	rng := randSource(t.Config.Seed)
 	metrics := make([]Metric, 0, t.Config.Episodes)
+	batch := make([]readout.Transition, 0, 256)
+	batchEpCount := 0
+
 	for ep := 1; ep <= t.Config.Episodes; ep++ {
 		start := time.Now()
+		temp := t.episodeTemp(ep)
 		lvl := levels[(ep-1)%len(levels)]
 		board := lvl.Board
 		state := board.Start()
@@ -104,6 +136,13 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 			if e != nil {
 				return nil, e
 			}
+			if t.Config.NormalizeFeatures && t.Policy.Normalizer != nil {
+				sk := lvl.Name + "|" + board.Key(state)
+				if !normSeen[sk] {
+					t.Policy.Normalizer.Observe(x)
+					normSeen[sk] = true
+				}
+			}
 			legal := Legal(board, state)
 			if len(legal) == 0 {
 				deadlock = true
@@ -113,12 +152,19 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 				}
 				break
 			}
-			probs, e := t.Policy.Probs(x, legal)
+			nx := t.Policy.PrepareInput(x)
+			probs, e := t.Policy.ProbsPrepared(nx, legal, temp)
 			if e != nil {
 				return nil, e
 			}
 			a := readout.Sample(probs, legal, rng)
-			transitions = append(transitions, readout.Transition{Features: x, Action: a, Probs: probs, Value: t.Policy.Value(x)})
+			transitions = append(transitions, readout.Transition{
+				Features: nx,
+				Action:   a,
+				Probs:    probs,
+				Value:    t.Policy.ValuePrepared(nx),
+				Temp:     temp,
+			})
 			next, moved, e := board.Step(state, a)
 			if e != nil {
 				return nil, e
@@ -129,6 +175,11 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 			stepReward := -1.0
 			if !moved || visits[nextKey] > 1 {
 				stepReward = -2.0
+			}
+			if t.Config.ShapingScale > 0 {
+				phiCur := -t.Config.ShapingScale * float64(board.MinBoxTargetDistance(state))
+				phiNext := -t.Config.ShapingScale * float64(board.MinBoxTargetDistance(next))
+				stepReward += t.Config.Gamma*phiNext - phiCur
 			}
 			if board.Won(next) {
 				stepReward += 100
@@ -164,7 +215,13 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 			ret = stepRewards[i] + t.Config.Gamma*ret
 			transitions[i].Return = ret
 		}
-		t.Policy.Update(transitions, t.Config.LearningRate)
+		batch = append(batch, transitions...)
+		batchEpCount++
+		if batchEpCount >= batchEpisodes || ep == t.Config.Episodes {
+			t.Policy.UpdateWithOptions(batch, t.Config.LearningRate, updateOpts)
+			batch = batch[:0]
+			batchEpCount = 0
+		}
 		metrics = append(metrics, Metric{
 			Episode:    ep,
 			Level:      lvl.Name,
@@ -202,6 +259,56 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 		return nil, e
 	}
 	return metrics, nil
+}
+
+func (t *Trainer) warmupNormalizer(levels []Level, seen map[string]bool) error {
+	for _, lvl := range levels {
+		s0 := lvl.Board.Start()
+		k0 := lvl.Name + "|" + lvl.Board.Key(s0)
+		if !seen[k0] {
+			x, err := t.Extractor(lvl.Board, s0)
+			if err != nil {
+				return err
+			}
+			t.Policy.Normalizer.Observe(x)
+			seen[k0] = true
+		}
+		for _, a := range Legal(lvl.Board, s0) {
+			next, moved, err := lvl.Board.Step(s0, a)
+			if err != nil {
+				return err
+			}
+			if !moved {
+				continue
+			}
+			kn := lvl.Name + "|" + lvl.Board.Key(next)
+			if !seen[kn] {
+				x, err := t.Extractor(lvl.Board, next)
+				if err != nil {
+					return err
+				}
+				t.Policy.Normalizer.Observe(x)
+				seen[kn] = true
+			}
+		}
+	}
+	return nil
+}
+
+func (t *Trainer) episodeTemp(ep int) float64 {
+	start := t.Config.TempStart
+	end := t.Config.TempEnd
+	if start <= 0 && end <= 0 {
+		return 1.0
+	}
+	if start <= 0 {
+		return end
+	}
+	if end <= 0 || t.Config.Episodes <= 1 {
+		return start
+	}
+	progress := float64(ep-1) / float64(t.Config.Episodes-1)
+	return start + progress*(end-start)
 }
 
 func randSource(seed int64) *rand.Rand { return rand.New(rand.NewSource(seed)) }

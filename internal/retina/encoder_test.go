@@ -137,3 +137,37 @@ func TestConnectomeSeparatesWallTargetAndBoxPlayer(t *testing.T) {
 		t.Fatal("connectome encoder failed to distinguish boxes from player")
 	}
 }
+
+func TestConnectomeMultiWindowFeatures(t *testing.T) {
+	g := buildChannelSeparatingGraph(4)
+	enc, err := NewConnectomeWithOptions(g, ConnectomeOptions{
+		Ticks:           16,
+		Windows:         4,
+		StimulusCurrent: 0.6,
+		Threshold:       0.15,
+	})
+	if err != nil {
+		t.Fatalf("NewConnectomeWithOptions: %v", err)
+	}
+	wantDim := len(g.Readout) * 4
+	if enc.Neurons() != wantDim {
+		t.Fatalf("Neurons() = %d, want %d", enc.Neurons(), wantDim)
+	}
+	b := sokoban.Board{
+		Width:   2,
+		Height:  2,
+		Walls:   map[game.Position]bool{{Row: 0, Col: 0}: true},
+		Targets: map[game.Position]bool{{Row: 0, Col: 1}: true},
+	}
+	s := sokoban.State{
+		Boxes:  []game.Position{{Row: 1, Col: 0}},
+		Player: game.Position{Row: 1, Col: 1},
+	}
+	x, err := enc.Encode(b, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(x) != wantDim {
+		t.Fatalf("feature length = %d, want %d", len(x), wantDim)
+	}
+}

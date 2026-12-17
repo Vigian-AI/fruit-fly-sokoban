@@ -125,3 +125,33 @@ func TestLoadFromDirAndTxtFile(t *testing.T) {
 		t.Fatalf("unexpected dimensions: b1=%dx%d b2=%dx%d", b1.Width, b1.Height, b2.Width, b2.Height)
 	}
 }
+
+func TestMinBoxTargetDistance(t *testing.T) {
+	// 1-box level06: box at (2,3), target at (2,5) -> distance 2
+	b, err := Load("level06")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := b.Start()
+	if got := b.MinBoxTargetDistance(s); got != 2 {
+		t.Fatalf("level06 start distance = %d, want 2", got)
+	}
+	s1, _, _ := b.Step(s, game.Right)
+	if got := b.MinBoxTargetDistance(s1); got != 1 {
+		t.Fatalf("level06 after 1 push distance = %d, want 1", got)
+	}
+	s2, _, _ := b.Step(s1, game.Right)
+	if got := b.MinBoxTargetDistance(s2); got != 0 {
+		t.Fatalf("level06 solved distance = %d, want 0", got)
+	}
+
+	// 2-box bipartite matching test: boxes at (1,1) and (1,2), targets at (1,1) and (1,5)
+	// Optimal 1-to-1 matching is 0 + 3 = 3 (not greedy nearest sum 0 + 1 = 1)
+	b2, err := Parse("#######\n#*$  .#\n#  @  #\n#######")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b2.MinBoxTargetDistance(b2.Start()); got != 3 {
+		t.Fatalf("2-box optimal matching distance = %d, want 3", got)
+	}
+}

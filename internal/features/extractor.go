@@ -20,7 +20,11 @@ type Extractor struct {
 }
 
 func NewConnectome(g *connectome.Graph, ticks int) (*Extractor, error) {
-	e, err := retina.NewConnectome(g, ticks)
+	return NewConnectomeWithOptions(g, retina.ConnectomeOptions{Ticks: ticks})
+}
+
+func NewConnectomeWithOptions(g *connectome.Graph, opts retina.ConnectomeOptions) (*Extractor, error) {
+	e, err := retina.NewConnectomeWithOptions(g, opts)
 	if err != nil {
 		return nil, err
 	}

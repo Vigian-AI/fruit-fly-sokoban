@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"sokoban-fruit-fly/internal/features"
 	"testing"
 )
 
@@ -101,5 +102,23 @@ func TestLoadLevelsFromTxtDirectoryAndPath(t *testing.T) {
 	}
 	if len(direct) != 1 || direct[0].Name != "alpha" {
 		t.Fatalf("unexpected direct path level: %+v", direct)
+	}
+}
+
+func TestDiagnoseFeatureSimilarity(t *testing.T) {
+	lvls, err := loadLevels("", "level06", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := features.New(1, 32)
+	diag, err := diagnoseFeatureSimilarity(lvls[0], ext, 10, 0)
+	if err != nil {
+		t.Fatalf("diagnoseFeatureSimilarity: %v", err)
+	}
+	if diag.SampledStates < 2 || diag.Dimension != 32 {
+		t.Fatalf("unexpected diagnostic summary: %+v", diag)
+	}
+	if diag.ActiveDimensions+diag.DroppedDimensions != diag.Dimension {
+		t.Fatalf("active+dropped != dimension: %+v", diag)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"sokoban-fruit-fly/internal/features"
 	"sokoban-fruit-fly/internal/games/sokoban"
 	"sokoban-fruit-fly/internal/readout"
+	"sokoban-fruit-fly/internal/retina"
 	"sokoban-fruit-fly/internal/train"
 )
 
@@ -137,32 +139,38 @@ func buildCommand(args []string) {
 }
 
 type commonFlags struct {
-	level     *string
-	levels    *string
-	levelsDir *string
-	neurons   *int
-	seed      *int64
-	maxSteps  *int
-	out       *string
-	config    *string
-	mode      *string
-	graphDir  *string
-	ticks     *int
+	level           *string
+	levels          *string
+	levelsDir       *string
+	neurons         *int
+	seed            *int64
+	maxSteps        *int
+	out             *string
+	config          *string
+	mode            *string
+	graphDir        *string
+	ticks           *int
+	featureWindows  *int
+	stimulusCurrent *float64
+	neuronThreshold *float64
 }
 
 func common(fs *flag.FlagSet, cfgPath string, cfg config.Config) commonFlags {
 	return commonFlags{
-		level:     fs.String("level", cfg.Level, "level name, .txt file path, comma-separated list, or all"),
-		levels:    fs.String("levels", "", "optional alias for -level (comma-separated level names, .txt paths, or all)"),
-		levelsDir: fs.String("levels-dir", cfg.LevelsDir, "directory containing Sokoban .txt level files"),
-		neurons:   fs.Int("neurons", cfg.Neurons, "number of simulated neurons"),
-		seed:      fs.Int64("seed", cfg.Seed, "random seed"),
-		maxSteps:  fs.Int("max-steps", cfg.MaxSteps, "episode step limit"),
-		out:       fs.String("output-dir", cfg.OutputDir, "output directory"),
-		config:    fs.String("config", cfgPath, "path to JSON configuration file"),
-		mode:      fs.String("network-mode", cfg.NetworkMode, "network mode: connectome or lightweight"),
-		graphDir:  fs.String("graph-dir", cfg.GraphDir, "directory containing graph.bin and meta.json"),
-		ticks:     fs.Int("connectome-ticks", cfg.ConnectomeTicks, "simulation ticks for connectome mode"),
+		level:           fs.String("level", cfg.Level, "level name, .txt file path, comma-separated list, or all"),
+		levels:          fs.String("levels", "", "optional alias for -level (comma-separated level names, .txt paths, or all)"),
+		levelsDir:       fs.String("levels-dir", cfg.LevelsDir, "directory containing Sokoban .txt level files"),
+		neurons:         fs.Int("neurons", cfg.Neurons, "number of simulated neurons"),
+		seed:            fs.Int64("seed", cfg.Seed, "random seed"),
+		maxSteps:        fs.Int("max-steps", cfg.MaxSteps, "episode step limit"),
+		out:             fs.String("output-dir", cfg.OutputDir, "output directory"),
+		config:          fs.String("config", cfgPath, "path to JSON configuration file"),
+		mode:            fs.String("network-mode", cfg.NetworkMode, "network mode: connectome or lightweight"),
+		graphDir:        fs.String("graph-dir", cfg.GraphDir, "directory containing graph.bin and meta.json"),
+		ticks:           fs.Int("connectome-ticks", cfg.ConnectomeTicks, "simulation ticks for connectome mode"),
+		featureWindows:  fs.Int("feature-windows", cfg.FeatureWindows, "temporal readout windows for connectome mode (e.g. 1 or 4)"),
+		stimulusCurrent: fs.Float64("stimulus-current", cfg.StimulusCurrent, "photoreceptor stimulus current for connectome mode"),
+		neuronThreshold: fs.Float64("neuron-threshold", cfg.NeuronThreshold, "LIF firing threshold for connectome mode"),
 	}
 }
 
@@ -218,18 +226,23 @@ func loadLevels(levelsDir, levelSpec, levelsSpec string) ([]train.Level, error) 
 	return out, nil
 }
 
-func extractor(seed int64, neurons int, mode, graphDir string, ticks int) (*features.Extractor, error) {
-	if mode == "lightweight" {
-		return features.New(seed, neurons), nil
+func extractor(cf commonFlags) (*features.Extractor, error) {
+	if *cf.mode == "lightweight" {
+		return features.New(*cf.seed, *cf.neurons), nil
 	}
-	if mode != "connectome" {
-		return nil, fmt.Errorf("unknown network mode %q", mode)
+	if *cf.mode != "connectome" {
+		return nil, fmt.Errorf("unknown network mode %q", *cf.mode)
 	}
-	g, _, err := connectome.Load(graphDir)
+	g, _, err := connectome.Load(*cf.graphDir)
 	if err != nil {
 		return nil, err
 	}
-	return features.NewConnectome(g, ticks)
+	return features.NewConnectomeWithOptions(g, retina.ConnectomeOptions{
+		Ticks:           *cf.ticks,
+		Windows:         *cf.featureWindows,
+		StimulusCurrent: float32(*cf.stimulusCurrent),
+		Threshold:       float32(*cf.neuronThreshold),
+	})
 }
 
 func trainCommand(args []string) {
@@ -242,17 +255,55 @@ func trainCommand(args []string) {
 	episodes := fs.Int("episodes", appCfg.Episodes, "training episodes")
 	lr := fs.Float64("learning-rate", appCfg.LearningRate, "policy learning rate")
 	gamma := fs.Float64("gamma", appCfg.Gamma, "discount factor")
+	maxVisits := fs.Int("max-state-visits", appCfg.MaxStateVisits, "maximum visits to the same state before loop termination")
+	shaping := fs.Float64("shaping-scale", appCfg.ShapingScale, "potential-based box-target distance reward shaping scale (0 disables)")
+	normFeatures := fs.Bool("normalize-features", appCfg.NormalizeFeatures, "standardize features online and mask silent/constant neurons")
+	topK := fs.Int("top-k-features", appCfg.TopKFeatures, "keep only top-K highest-variance neurons when normalizing (0 keeps all varying)")
+	normAdv := fs.Bool("normalize-advantage", appCfg.NormalizeAdvantage, "normalize policy advantages per update batch")
+	batchEps := fs.Int("batch-episodes", appCfg.BatchEpisodes, "number of episodes accumulated per policy update")
+	entropyCoef := fs.Float64("entropy-coef", appCfg.EntropyCoef, "entropy regularization bonus coefficient")
+	tempStart := fs.Float64("temp-start", appCfg.TempStart, "initial softmax sampling temperature")
+	tempEnd := fs.Float64("temp-end", appCfg.TempEnd, "final softmax sampling temperature")
+	hiddenDim := fs.Int("hidden-dim", appCfg.HiddenDim, "hidden units for optional 1-hidden-layer MLP head (0 = linear)")
+	resume := fs.String("resume", "", "optional path to an existing checkpoint.json to continue training")
 	fs.Parse(args)
 	levels, e := loadLevels(*cf.levelsDir, *cf.level, *cf.levels)
 	if e != nil {
 		fatal(e)
 	}
-	f, e := extractor(*cf.seed, *cf.neurons, *cf.mode, *cf.graphDir, *cf.ticks)
+	f, e := extractor(cf)
 	if e != nil {
 		fatal(e)
 	}
-	p := readout.New(f.Dimension())
-	cfg := train.Config{Episodes: *episodes, MaxSteps: *cf.maxSteps, LearningRate: *lr, Gamma: *gamma, Seed: *cf.seed, Neurons: *cf.neurons}
+	var p *readout.Policy
+	if strings.TrimSpace(*resume) != "" {
+		p, e = readout.Load(strings.TrimSpace(*resume))
+		if e != nil {
+			fatal(fmt.Errorf("resume checkpoint: %w", e))
+		}
+		if p.Dimension != f.Dimension() {
+			fatal(fmt.Errorf("checkpoint dimension %d does not match extractor dimension %d", p.Dimension, f.Dimension()))
+		}
+	} else {
+		p = readout.NewMLP(f.Dimension(), *hiddenDim, *cf.seed)
+	}
+	cfg := train.Config{
+		Episodes:           *episodes,
+		MaxSteps:           *cf.maxSteps,
+		MaxStateVisits:     *maxVisits,
+		LearningRate:       *lr,
+		Gamma:              *gamma,
+		Seed:               *cf.seed,
+		Neurons:            *cf.neurons,
+		ShapingScale:       *shaping,
+		NormalizeFeatures:  *normFeatures,
+		TopKFeatures:       *topK,
+		NormalizeAdvantage: *normAdv,
+		BatchEpisodes:      *batchEps,
+		EntropyCoef:        *entropyCoef,
+		TempStart:          *tempStart,
+		TempEnd:            *tempEnd,
+	}
 	metrics, e := (&train.Trainer{Levels: levels, Extractor: f.Extract, Policy: p, Config: cfg}).Run(*cf.out)
 	if e != nil {
 		fatal(e)
@@ -264,7 +315,19 @@ func trainCommand(args []string) {
 	for i, l := range levels {
 		levelNames[i] = l.Name
 	}
-	fmt.Printf("trained %d episodes on [%s]; checkpoint=%s\n", len(metrics), strings.Join(levelNames, ", "), filepath.Join(*cf.out, "checkpoint.json"))
+	wins := 0
+	for _, m := range metrics {
+		if m.Success {
+			wins++
+		}
+	}
+	normInfo := ""
+	if p.Normalizer != nil {
+		normInfo = fmt.Sprintf(" active_features=%d/%d", p.Normalizer.ActiveCount(), p.Dimension)
+	}
+	fmt.Printf("trained %d episodes on [%s] wins=%d/%d (%.1f%%)%s; checkpoint=%s\n",
+		len(metrics), strings.Join(levelNames, ", "), wins, len(metrics),
+		100*float64(wins)/float64(len(metrics)), normInfo, filepath.Join(*cf.out, "checkpoint.json"))
 }
 
 func evalCommand(args []string) {
@@ -274,12 +337,42 @@ func evalCommand(args []string) {
 	}
 	fs := flag.NewFlagSet("eval", flag.ExitOnError)
 	cf := common(fs, cfgPath, appCfg)
+	randomEpisodes := fs.Int("random-episodes", 0, "number of random-policy episodes per level for baseline comparison")
+	randomOnly := fs.Bool("random-only", false, "evaluate only the random baseline without loading checkpoint.json")
 	fs.Parse(args)
 	levels, e := loadLevels(*cf.levelsDir, *cf.level, *cf.levels)
 	if e != nil {
 		fatal(e)
 	}
-	f, e := extractor(*cf.seed, *cf.neurons, *cf.mode, *cf.graphDir, *cf.ticks)
+
+	if *randomOnly {
+		ep := *randomEpisodes
+		if ep <= 0 {
+			ep = 20
+		}
+		type randomEntry struct {
+			Level          string            `json:"level"`
+			RandomBaseline eval.RandomResult `json:"random_baseline"`
+		}
+		out := make([]randomEntry, 0, len(levels))
+		for i, lvl := range levels {
+			rb, err := eval.RunRandom(lvl.Board, *cf.maxSteps, *cf.seed+int64(i), ep)
+			if err != nil {
+				fatal(err)
+			}
+			out = append(out, randomEntry{Level: lvl.Name, RandomBaseline: rb})
+		}
+		if len(out) == 1 {
+			v, _ := json.MarshalIndent(out[0], "", "  ")
+			fmt.Println(string(v))
+			return
+		}
+		v, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(v))
+		return
+	}
+
+	f, e := extractor(cf)
 	if e != nil {
 		fatal(e)
 	}
@@ -293,17 +386,31 @@ func evalCommand(args []string) {
 			fatal(e)
 		}
 		r.Level = levels[0].Name
+		if *randomEpisodes > 0 {
+			rb, err := eval.RunRandom(levels[0].Board, *cf.maxSteps, *cf.seed, *randomEpisodes)
+			if err != nil {
+				fatal(err)
+			}
+			r.RandomBaseline = &rb
+		}
 		v, _ := json.MarshalIndent(r, "", "  ")
 		fmt.Println(string(v))
 		return
 	}
 	results := make([]eval.Result, 0, len(levels))
-	for _, lvl := range levels {
+	for i, lvl := range levels {
 		r, e := eval.Run(lvl.Board, p, f, *cf.maxSteps)
 		if e != nil {
 			fatal(e)
 		}
 		r.Level = lvl.Name
+		if *randomEpisodes > 0 {
+			rb, err := eval.RunRandom(lvl.Board, *cf.maxSteps, *cf.seed+int64(i), *randomEpisodes)
+			if err != nil {
+				fatal(err)
+			}
+			r.RandomBaseline = &rb
+		}
 		results = append(results, r)
 	}
 	v, _ := json.MarshalIndent(results, "", "  ")
@@ -317,21 +424,139 @@ func featuresCommand(args []string) {
 	}
 	fs := flag.NewFlagSet("features", flag.ExitOnError)
 	cf := common(fs, cfgPath, appCfg)
+	stats := fs.Bool("stats", false, "compute pairwise cosine similarity (raw vs normalized) across sampled reachable states")
+	sampleStates := fs.Int("sample-states", 32, "maximum reachable states sampled per level for -stats")
+	topK := fs.Int("top-k-features", appCfg.TopKFeatures, "top-K highest-variance neurons for normalized similarity stats (0 = all varying)")
 	fs.Parse(args)
 	levels, e := loadLevels(*cf.levelsDir, *cf.level, *cf.levels)
 	if e != nil {
 		fatal(e)
 	}
-	f, e := extractor(*cf.seed, *cf.neurons, *cf.mode, *cf.graphDir, *cf.ticks)
+	f, e := extractor(cf)
 	if e != nil {
 		fatal(e)
 	}
-	for _, lvl := range levels {
-		x, e := f.Extract(lvl.Board, lvl.Board.Start())
-		if e != nil {
-			fatal(e)
+	if !*stats {
+		for _, lvl := range levels {
+			x, e := f.Extract(lvl.Board, lvl.Board.Start())
+			if e != nil {
+				fatal(e)
+			}
+			fmt.Printf("level=%s size=%dx%d feature-dimension=%d activity=%v\n", lvl.Name, lvl.Board.Width, lvl.Board.Height, len(x), x)
 		}
-		fmt.Printf("level=%s size=%dx%d feature-dimension=%d activity=%v\n", lvl.Name, lvl.Board.Width, lvl.Board.Height, len(x), x)
+		return
+	}
+	for _, lvl := range levels {
+		report, err := diagnoseFeatureSimilarity(lvl, f, *sampleStates, *topK)
+		if err != nil {
+			fatal(err)
+		}
+		v, _ := json.MarshalIndent(report, "", "  ")
+		fmt.Println(string(v))
+	}
+}
+
+type similaritySummary struct {
+	Min  float64 `json:"min"`
+	Mean float64 `json:"mean"`
+	Max  float64 `json:"max"`
+}
+
+type featureDiagnostic struct {
+	Level             string            `json:"level"`
+	BoardSize         string            `json:"board_size"`
+	SampledStates     int               `json:"sampled_states"`
+	Dimension         int               `json:"dimension"`
+	ActiveDimensions  int               `json:"active_dimensions"`
+	DroppedDimensions int               `json:"dropped_dimensions"`
+	RawCosine         similaritySummary `json:"raw_cosine_similarity"`
+	NormalizedCosine  similaritySummary `json:"normalized_cosine_similarity"`
+}
+
+func diagnoseFeatureSimilarity(lvl train.Level, f *features.Extractor, limit, topK int) (featureDiagnostic, error) {
+	if limit <= 1 {
+		limit = 2
+	}
+	b := lvl.Board
+	s0 := b.Start()
+	queue := []sokoban.State{s0}
+	seen := map[string]bool{b.Key(s0): true}
+	states := make([]sokoban.State, 0, limit)
+	for len(queue) > 0 && len(states) < limit {
+		cur := queue[0]
+		queue = queue[1:]
+		states = append(states, cur)
+		for _, a := range train.Legal(b, cur) {
+			next, moved, err := b.Step(cur, a)
+			if err != nil {
+				return featureDiagnostic{}, err
+			}
+			if !moved {
+				continue
+			}
+			k := b.Key(next)
+			if !seen[k] {
+				seen[k] = true
+				queue = append(queue, next)
+			}
+		}
+	}
+
+	rawVecs := make([][]float64, len(states))
+	norm := readout.NewNormalizer(f.Dimension(), topK)
+	for i, s := range states {
+		x, err := f.Extract(b, s)
+		if err != nil {
+			return featureDiagnostic{}, err
+		}
+		rawVecs[i] = x
+		norm.Observe(x)
+	}
+	normVecs := make([][]float64, len(states))
+	for i, x := range rawVecs {
+		normVecs[i] = norm.Normalize(x)
+	}
+
+	return featureDiagnostic{
+		Level:             lvl.Name,
+		BoardSize:         fmt.Sprintf("%dx%d", b.Width, b.Height),
+		SampledStates:     len(states),
+		Dimension:         f.Dimension(),
+		ActiveDimensions:  norm.ActiveCount(),
+		DroppedDimensions: f.Dimension() - norm.ActiveCount(),
+		RawCosine:         pairwiseCosineSummary(rawVecs),
+		NormalizedCosine:  pairwiseCosineSummary(normVecs),
+	}, nil
+}
+
+func pairwiseCosineSummary(vecs [][]float64) similaritySummary {
+	if len(vecs) < 2 {
+		return similaritySummary{}
+	}
+	minV := math.Inf(1)
+	maxV := math.Inf(-1)
+	sum := 0.0
+	pairs := 0
+	for i := 0; i < len(vecs); i++ {
+		for j := i + 1; j < len(vecs); j++ {
+			c := readout.CosineSimilarity(vecs[i], vecs[j])
+			if c < minV {
+				minV = c
+			}
+			if c > maxV {
+				maxV = c
+			}
+			sum += c
+			pairs++
+		}
+	}
+	if pairs == 0 {
+		return similaritySummary{}
+	}
+	return similaritySummary{
+		Min:  minV,
+		Mean: sum / float64(pairs),
+		Max:  maxV,
 	}
 }
 
@@ -347,7 +572,7 @@ func playCommand(args []string) {
 	if e != nil {
 		fatal(e)
 	}
-	f, e := extractor(*cf.seed, *cf.neurons, *cf.mode, *cf.graphDir, *cf.ticks)
+	f, e := extractor(cf)
 	if e != nil {
 		fatal(e)
 	}

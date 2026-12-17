@@ -86,3 +86,83 @@ func (b Board) Deadlocked(s State) bool {
 	}
 	return false
 }
+
+// MinBoxTargetDistance returns the minimum total Manhattan distance of a 1-to-1
+// assignment matching every box in s to a distinct target on b.
+func (b Board) MinBoxTargetDistance(s State) int {
+	k := len(s.Boxes)
+	if k == 0 || len(b.Targets) == 0 {
+		return 0
+	}
+	targets := make([]game.Position, 0, len(b.Targets))
+	for t := range b.Targets {
+		targets = append(targets, t)
+	}
+	if len(targets) != k || k > 12 {
+		// Fallback: greedy nearest target sum when counts differ or k is large.
+		total := 0
+		for _, box := range s.Boxes {
+			best := -1
+			for _, tgt := range targets {
+				d := manhattan(box, tgt)
+				if best < 0 || d < best {
+					best = d
+				}
+			}
+			if best > 0 {
+				total += best
+			}
+		}
+		return total
+	}
+	// Exact minimum-weight bipartite matching via bitmask DP over targets.
+	size := 1 << k
+	const inf = 1 << 30
+	dp := make([]int, size)
+	for i := 1; i < size; i++ {
+		dp[i] = inf
+	}
+	for mask := 0; mask < size; mask++ {
+		cur := dp[mask]
+		if cur >= inf {
+			continue
+		}
+		boxIdx := popcount(mask)
+		if boxIdx >= k {
+			continue
+		}
+		box := s.Boxes[boxIdx]
+		for tIdx := 0; tIdx < k; tIdx++ {
+			if mask&(1<<tIdx) != 0 {
+				continue
+			}
+			nextMask := mask | (1 << tIdx)
+			cost := cur + manhattan(box, targets[tIdx])
+			if cost < dp[nextMask] {
+				dp[nextMask] = cost
+			}
+		}
+	}
+	return dp[size-1]
+}
+
+func manhattan(a, b game.Position) int {
+	dr := a.Row - b.Row
+	if dr < 0 {
+		dr = -dr
+	}
+	dc := a.Col - b.Col
+	if dc < 0 {
+		dc = -dc
+	}
+	return dr + dc
+}
+
+func popcount(x int) int {
+	c := 0
+	for x > 0 {
+		x &= x - 1
+		c++
+	}
+	return c
+}

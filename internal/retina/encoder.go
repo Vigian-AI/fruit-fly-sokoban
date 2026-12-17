@@ -14,9 +14,18 @@ type featureNetwork interface {
 }
 
 type Encoder struct {
-	network     featureNetwork
-	connectome  *sim.Connectome
-	sensorPools [][]int32
+	network         featureNetwork
+	connectome      *sim.Connectome
+	sensorPools     [][]int32
+	stimulusCurrent float32
+}
+
+type ConnectomeOptions struct {
+	Ticks           int
+	Windows         int
+	StimulusCurrent float32
+	Threshold       float32
+	Decay           float32
 }
 
 func New(seed int64, neurons int) *Encoder {
@@ -24,6 +33,10 @@ func New(seed int64, neurons int) *Encoder {
 }
 
 func NewConnectome(g *connectome.Graph, ticks int) (*Encoder, error) {
+	return NewConnectomeWithOptions(g, ConnectomeOptions{Ticks: ticks})
+}
+
+func NewConnectomeWithOptions(g *connectome.Graph, opts ConnectomeOptions) (*Encoder, error) {
 	if len(g.SensorPools) < 2 {
 		return nil, fmt.Errorf("connectome has %d sensor pools; need at least 2 photoreceptor pools", len(g.SensorPools))
 	}
@@ -44,7 +57,21 @@ func NewConnectome(g *connectome.Graph, ticks int) (*Encoder, error) {
 			return nil, fmt.Errorf("connectome sensor channel %d is empty", ch)
 		}
 	}
-	return &Encoder{connectome: sim.NewConnectome(g, ticks), sensorPools: pools}, nil
+	stim := opts.StimulusCurrent
+	if stim <= 0 {
+		stim = .5
+	}
+	simOpts := sim.ConnectomeOptions{
+		Ticks:     opts.Ticks,
+		Windows:   opts.Windows,
+		Decay:     opts.Decay,
+		Threshold: opts.Threshold,
+	}
+	return &Encoder{
+		connectome:      sim.NewConnectomeWithOptions(g, simOpts),
+		sensorPools:     pools,
+		stimulusCurrent: stim,
+	}, nil
 }
 
 func splitPoolInterleaved(pool []int32) ([]int32, []int32) {
@@ -102,7 +129,7 @@ func (e *Encoder) Encode(board sokoban.Board, s sokoban.State) ([]float64, error
 		base := ch * cells
 		for cell := 0; cell < cells; cell++ {
 			if input[base+cell] > 0 {
-				stimulus = append(stimulus, sim.Input{Neurons: group[cell*per : (cell+1)*per], Current: .5})
+				stimulus = append(stimulus, sim.Input{Neurons: group[cell*per : (cell+1)*per], Current: e.stimulusCurrent})
 			}
 		}
 	}

@@ -6,9 +6,12 @@ plus `meta.json` built from the official FlyEM MaleCNS v1.0 *Drosophila* connect
 in-degrees, R1-R6 and R8 photoreceptor sensor pools, and 1,024 readout neurons (512 descending
 neurons plus 512 VNC motor neurons).
 
-The Sokoban encoder maps walls and targets to the R1-R6 pool and boxes and the player to the
-R8 pool. The wiring and synaptic weights remain frozen; only the four-action readout policy
-and value baseline are trained.
+The Sokoban encoder splits the R1-R6 photoreceptor pool into two disjoint interleaved
+sub-pools (walls and targets) and splits the R8 pool into two disjoint interleaved sub-pools
+(boxes and player), giving all four board channels separate photoreceptor neurons while
+preserving optic-lobe spatial ordering. If a graph provides four explicit sensor pools, they
+are mapped one-to-one. The wiring and synaptic weights remain frozen; only the four-action
+readout policy and value baseline are trained.
 
 Download the raw MaleCNS Feather tables and build `data/connectome/graph.bin` directly with
 this repository:

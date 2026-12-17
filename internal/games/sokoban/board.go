@@ -26,6 +26,7 @@ func Parse(text string) (Board, error) {
 		return Board{}, fmt.Errorf("level is empty")
 	}
 	b := Board{Height: len(lines), Walls: map[game.Position]bool{}, Targets: map[game.Position]bool{}}
+	playerCount := 0
 	for r, line := range lines {
 		if len(line) > b.Width {
 			b.Width = len(line)
@@ -41,12 +42,14 @@ func Parse(text string) (Board, error) {
 				b.InitialBoxes = append(b.InitialBoxes, p)
 			case '@':
 				b.InitialPlayer = p
+				playerCount++
 			case '*':
 				b.Targets[p] = true
 				b.InitialBoxes = append(b.InitialBoxes, p)
 			case '+':
 				b.Targets[p] = true
 				b.InitialPlayer = p
+				playerCount++
 			case ' ', '\t':
 			default:
 				return Board{}, fmt.Errorf("invalid level character %q at row %d col %d", ch, r, c)
@@ -56,19 +59,13 @@ func Parse(text string) (Board, error) {
 	if len(b.Targets) != len(b.InitialBoxes) {
 		return Board{}, fmt.Errorf("level has %d targets but %d boxes", len(b.Targets), len(b.InitialBoxes))
 	}
-	if b.InitialPlayer == (game.Position{}) && !containsPosition(lines, '@') && !containsPosition(lines, '+') {
+	if playerCount == 0 {
 		return Board{}, fmt.Errorf("level has no player")
 	}
-	return b, nil
-}
-
-func containsPosition(lines []string, ch rune) bool {
-	for _, l := range lines {
-		if strings.ContainsRune(l, ch) {
-			return true
-		}
+	if playerCount > 1 {
+		return Board{}, fmt.Errorf("level has %d players; expected 1", playerCount)
 	}
-	return false
+	return b, nil
 }
 
 func (b Board) Start() State {

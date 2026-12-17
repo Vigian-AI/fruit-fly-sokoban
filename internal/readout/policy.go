@@ -93,7 +93,7 @@ type Transition struct {
 	Value    float64
 }
 
-func (p *Policy) Update(batch []Transition, lr, gamma float64) {
+func (p *Policy) Update(batch []Transition, lr float64) {
 	if len(batch) == 0 {
 		return
 	}
@@ -130,10 +130,9 @@ func (p *Policy) Update(batch []Transition, lr, gamma float64) {
 		p.Bias[a] -= scale * gb[a]
 	}
 	for i := range p.ValueWeights {
-		p.ValueWeights[i] -= scale * 0.5 * gv[i]
+		p.ValueWeights[i] -= scale * gv[i]
 	}
-	p.ValueBias -= scale * 0.5 * gc
-	_ = gamma
+	p.ValueBias -= scale * gc
 }
 func boolFloat(v bool) float64 {
 	if v {

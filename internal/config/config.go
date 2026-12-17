@@ -11,6 +11,7 @@ const DefaultPath = "configs/default.json"
 
 type Config struct {
 	Level           string  `json:"level"`
+	LevelsDir       string  `json:"levels_dir,omitempty"`
 	NetworkMode     string  `json:"network_mode"`
 	RawDir          string  `json:"raw_dir"`
 	GraphDir        string  `json:"graph_dir"`

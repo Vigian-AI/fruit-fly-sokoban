@@ -76,3 +76,55 @@ func TestMultiLevelTrainAndEval(t *testing.T) {
 		}
 	}
 }
+
+func TestTrainerAntiLoopStopsOscillation(t *testing.T) {
+	// Player is confined to a 2-cell corridor while an undedlocked box and target sit in
+	// a separate room, so legal moves oscillate between (1,1) and (1,2) until anti-loop triggers.
+	b, err := sokoban.Parse("#########\n#@ #    #\n#### $  #\n#    .  #\n#########")
+	if err != nil {
+		t.Fatalf("parse corridor: %v", err)
+	}
+
+	ext := features.New(1, 16)
+	policy := readout.New(ext.Dimension())
+	outDir := t.TempDir()
+
+	trainer := &train.Trainer{
+		Levels:    []train.Level{{Name: "corridor", Board: b}},
+		Extractor: ext.Extract,
+		Policy:    policy,
+		Config: train.Config{
+			Episodes:       3,
+			MaxSteps:       100,
+			MaxStateVisits: 3,
+			LearningRate:   0.01,
+			Gamma:          0.99,
+			Seed:           1,
+			Neurons:        16,
+		},
+	}
+
+	metrics, err := trainer.Run(outDir)
+	if err != nil {
+		t.Fatalf("train failed: %v", err)
+	}
+	for _, m := range metrics {
+		if !m.Loop {
+			t.Fatalf("episode %d: expected Loop=true, got %+v", m.Episode, m)
+		}
+		if m.Timeout {
+			t.Fatalf("episode %d: expected Timeout=false when stopped by anti-loop, got %+v", m.Episode, m)
+		}
+		if m.Steps >= 100 {
+			t.Fatalf("episode %d: expected early termination before MaxSteps=100, got steps=%d", m.Episode, m.Steps)
+		}
+	}
+
+	res, err := eval.Run(b, policy, ext, 100)
+	if err != nil {
+		t.Fatalf("eval failed: %v", err)
+	}
+	if res.Success || res.Steps >= 100 {
+		t.Fatalf("expected eval anti-loop to stop early, got %+v", res)
+	}
+}

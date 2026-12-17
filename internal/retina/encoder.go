@@ -25,12 +25,39 @@ func New(seed int64, neurons int) *Encoder {
 
 func NewConnectome(g *connectome.Graph, ticks int) (*Encoder, error) {
 	if len(g.SensorPools) < 2 {
-		return nil, fmt.Errorf("connectome has %d sensor pools; need 2 photoreceptor pools", len(g.SensorPools))
+		return nil, fmt.Errorf("connectome has %d sensor pools; need at least 2 photoreceptor pools", len(g.SensorPools))
 	}
-	pools := make([][]int32, 2)
-	pools[0] = g.SensorPools[0]
-	pools[1] = g.SensorPools[1]
+	pools := make([][]int32, 4)
+	if len(g.SensorPools) >= 4 {
+		for ch := 0; ch < 4; ch++ {
+			pools[ch] = g.SensorPools[ch]
+		}
+	} else {
+		// Split R1-R6 and R8 into 4 disjoint interleaved sub-pools so walls,
+		// targets, boxes, and player never share photoreceptor neurons while
+		// preserving optic-lobe spatial ordering across every channel.
+		pools[0], pools[1] = splitPoolInterleaved(g.SensorPools[0])
+		pools[2], pools[3] = splitPoolInterleaved(g.SensorPools[1])
+	}
+	for ch, pool := range pools {
+		if len(pool) == 0 {
+			return nil, fmt.Errorf("connectome sensor channel %d is empty", ch)
+		}
+	}
 	return &Encoder{connectome: sim.NewConnectome(g, ticks), sensorPools: pools}, nil
+}
+
+func splitPoolInterleaved(pool []int32) ([]int32, []int32) {
+	even := make([]int32, 0, (len(pool)+1)/2)
+	odd := make([]int32, 0, len(pool)/2)
+	for i, id := range pool {
+		if i%2 == 0 {
+			even = append(even, id)
+		} else {
+			odd = append(odd, id)
+		}
+	}
+	return even, odd
 }
 
 func (e *Encoder) Neurons() int {
@@ -65,18 +92,16 @@ func (e *Encoder) Encode(board sokoban.Board, s sokoban.State) ([]float64, error
 		return e.network.FeaturesGrid(board.Width, board.Height, input)
 	}
 	stimulus := make([]sim.Input, 0)
-	for ch := range e.sensorPools {
-		per := len(e.sensorPools[ch]) / cells
+	for ch := 0; ch < 4; ch++ {
+		pool := e.sensorPools[ch]
+		per := len(pool) / cells
 		if per == 0 {
-			return nil, fmt.Errorf("sensor pool %d has fewer neurons (%d) than board cells (%d)", ch, len(e.sensorPools[ch]), cells)
+			return nil, fmt.Errorf("sensor channel %d has fewer neurons (%d) than board cells (%d)", ch, len(pool), cells)
 		}
-		group := e.sensorPools[ch][:per*cells]
+		group := pool[:per*cells]
+		base := ch * cells
 		for cell := 0; cell < cells; cell++ {
-			lit := input[cell] + input[cells+cell]
-			if ch == 1 {
-				lit = input[2*cells+cell] + input[3*cells+cell]
-			}
-			if lit > 0 {
+			if input[base+cell] > 0 {
 				stimulus = append(stimulus, sim.Input{Neurons: group[cell*per : (cell+1)*per], Current: .5})
 			}
 		}

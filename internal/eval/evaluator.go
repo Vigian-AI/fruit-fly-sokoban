@@ -18,6 +18,7 @@ type Result struct {
 
 func Run(board sokoban.Board, p *readout.Policy, f *features.Extractor, max int) (Result, error) {
 	s := board.Start()
+	visited := map[string]bool{board.Key(s): true}
 	reward := 0.0
 	start := time.Now()
 	for step := 0; step < max; step++ {
@@ -43,7 +44,8 @@ func Run(board sokoban.Board, p *readout.Policy, f *features.Extractor, max int)
 		if e != nil {
 			return Result{}, e
 		}
-		if !moved {
+		nextKey := board.Key(next)
+		if !moved || visited[nextKey] {
 			reward -= 2
 		} else {
 			reward--
@@ -55,6 +57,10 @@ func Run(board sokoban.Board, p *readout.Policy, f *features.Extractor, max int)
 		if board.Deadlocked(s) {
 			return Result{Success: false, Reward: reward - 10, Steps: step + 1, InferenceMS: time.Since(start).Milliseconds()}, nil
 		}
+		if !moved || visited[nextKey] {
+			return Result{Success: false, Reward: reward - 10, Steps: step + 1, InferenceMS: time.Since(start).Milliseconds()}, nil
+		}
+		visited[nextKey] = true
 	}
 	return Result{Reward: reward, Steps: max, InferenceMS: time.Since(start).Milliseconds()}, nil
 }

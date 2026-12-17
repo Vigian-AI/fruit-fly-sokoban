@@ -14,13 +14,16 @@ import (
 	"sokoban-fruit-fly/internal/readout"
 )
 
+const DefaultMaxStateVisits = 4
+
 type Config struct {
-	Episodes     int     `json:"episodes"`
-	MaxSteps     int     `json:"max_steps"`
-	LearningRate float64 `json:"learning_rate"`
-	Gamma        float64 `json:"gamma"`
-	Seed         int64   `json:"seed"`
-	Neurons      int     `json:"neurons"`
+	Episodes       int     `json:"episodes"`
+	MaxSteps       int     `json:"max_steps"`
+	MaxStateVisits int     `json:"max_state_visits,omitempty"`
+	LearningRate   float64 `json:"learning_rate"`
+	Gamma          float64 `json:"gamma"`
+	Seed           int64   `json:"seed"`
+	Neurons        int     `json:"neurons"`
 }
 
 type Level struct {
@@ -35,6 +38,7 @@ type Metric struct {
 	Steps      int     `json:"steps"`
 	Success    bool    `json:"success"`
 	Deadlock   bool    `json:"deadlock"`
+	Loop       bool    `json:"loop"`
 	Timeout    bool    `json:"timeout"`
 	DurationMS int64   `json:"duration_ms"`
 }
@@ -78,6 +82,10 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 	if err != nil {
 		return nil, err
 	}
+	maxStateVisits := t.Config.MaxStateVisits
+	if maxStateVisits <= 0 {
+		maxStateVisits = DefaultMaxStateVisits
+	}
 	rng := randSource(t.Config.Seed)
 	metrics := make([]Metric, 0, t.Config.Episodes)
 	for ep := 1; ep <= t.Config.Episodes; ep++ {
@@ -85,10 +93,12 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 		lvl := levels[(ep-1)%len(levels)]
 		board := lvl.Board
 		state := board.Start()
+		visits := map[string]int{board.Key(state): 1}
 		transitions := []readout.Transition{}
+		stepRewards := []float64{}
 		reward := 0.0
 		steps := 0
-		success, deadlock, timeout := false, false, false
+		success, deadlock, loop, timeout := false, false, false, false
 		for step := 0; step < t.Config.MaxSteps; step++ {
 			x, e := t.Extractor(board, state)
 			if e != nil {
@@ -98,6 +108,9 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 			if len(legal) == 0 {
 				deadlock = true
 				reward -= 10
+				if len(stepRewards) > 0 {
+					stepRewards[len(stepRewards)-1] -= 10
+				}
 				break
 			}
 			probs, e := t.Policy.Probs(x, legal)
@@ -111,33 +124,47 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 				return nil, e
 			}
 			steps++
-			if !moved {
-				reward -= 2
-			} else {
-				reward -= 1
+			nextKey := board.Key(next)
+			visits[nextKey]++
+			stepReward := -1.0
+			if !moved || visits[nextKey] > 1 {
+				stepReward = -2.0
 			}
 			if board.Won(next) {
-				reward += 100
+				stepReward += 100
+				reward += stepReward
+				stepRewards = append(stepRewards, stepReward)
 				success = true
 				state = next
 				break
 			}
 			state = next
 			if board.Deadlocked(state) {
-				reward -= 10
+				stepReward -= 10
+				reward += stepReward
+				stepRewards = append(stepRewards, stepReward)
 				deadlock = true
 				break
 			}
+			if !moved || visits[nextKey] >= maxStateVisits {
+				stepReward -= 10
+				reward += stepReward
+				stepRewards = append(stepRewards, stepReward)
+				loop = true
+				break
+			}
+			reward += stepReward
+			stepRewards = append(stepRewards, stepReward)
 		}
-		if !success && !deadlock {
+		if !success && !deadlock && !loop {
 			timeout = true
 		}
-		ret := reward
+		ret := 0.0
 		for i := len(transitions) - 1; i >= 0; i-- {
+			ret = stepRewards[i] + t.Config.Gamma*ret
 			transitions[i].Return = ret
-			ret *= t.Config.Gamma
 		}
-		t.Policy.Update(transitions, t.Config.LearningRate, t.Config.Gamma)
+		t.Policy.Update(transitions, t.Config.LearningRate)
 		metrics = append(metrics, Metric{
 			Episode:    ep,
 			Level:      lvl.Name,
@@ -145,6 +172,7 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 			Steps:      steps,
 			Success:    success,
 			Deadlock:   deadlock,
+			Loop:       loop,
 			Timeout:    timeout,
 			DurationMS: time.Since(start).Milliseconds(),
 		})
@@ -158,9 +186,9 @@ func (t *Trainer) Run(output string) ([]Metric, error) {
 	}
 	defer f.Close()
 	w := csv.NewWriter(f)
-	_ = w.Write([]string{"episode", "level", "reward", "steps", "success", "deadlock", "timeout", "duration_ms"})
+	_ = w.Write([]string{"episode", "level", "reward", "steps", "success", "deadlock", "loop", "timeout", "duration_ms"})
 	for _, m := range metrics {
-		_ = w.Write([]string{fmt.Sprint(m.Episode), m.Level, fmt.Sprint(m.Reward), fmt.Sprint(m.Steps), fmt.Sprint(m.Success), fmt.Sprint(m.Deadlock), fmt.Sprint(m.Timeout), fmt.Sprint(m.DurationMS)})
+		_ = w.Write([]string{fmt.Sprint(m.Episode), m.Level, fmt.Sprint(m.Reward), fmt.Sprint(m.Steps), fmt.Sprint(m.Success), fmt.Sprint(m.Deadlock), fmt.Sprint(m.Loop), fmt.Sprint(m.Timeout), fmt.Sprint(m.DurationMS)})
 	}
 	w.Flush()
 	if e = w.Error(); e != nil {

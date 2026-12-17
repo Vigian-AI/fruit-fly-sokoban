@@ -26,7 +26,7 @@ func main() {
 	}
 	switch os.Args[1] {
 	case "games":
-		fmt.Printf("sokoban: %s\n", strings.Join(sokoban.LevelNames(), ", "))
+		gamesCommand(os.Args[2:])
 	case "download":
 		downloadCommand(os.Args[2:])
 	case "build":
@@ -78,6 +78,22 @@ func loadCommandConfig(args []string) (string, config.Config, error) {
 	return path, cfg, nil
 }
 
+func gamesCommand(args []string) {
+	cfgPath, cfg, err := loadCommandConfig(args)
+	if err != nil {
+		fatal(err)
+	}
+	fs := flag.NewFlagSet("games", flag.ExitOnError)
+	_ = fs.String("config", cfgPath, "path to JSON configuration file")
+	levelsDir := fs.String("levels-dir", cfg.LevelsDir, "directory containing Sokoban .txt level files")
+	fs.Parse(args)
+	names, err := sokoban.LevelNamesInDir(*levelsDir)
+	if err != nil {
+		fatal(err)
+	}
+	fmt.Printf("sokoban: %s\n", strings.Join(names, ", "))
+}
+
 func downloadCommand(args []string) {
 	cfgPath, cfg, err := loadCommandConfig(args)
 	if err != nil {
@@ -121,34 +137,36 @@ func buildCommand(args []string) {
 }
 
 type commonFlags struct {
-	level    *string
-	levels   *string
-	neurons  *int
-	seed     *int64
-	maxSteps *int
-	out      *string
-	config   *string
-	mode     *string
-	graphDir *string
-	ticks    *int
+	level     *string
+	levels    *string
+	levelsDir *string
+	neurons   *int
+	seed      *int64
+	maxSteps  *int
+	out       *string
+	config    *string
+	mode      *string
+	graphDir  *string
+	ticks     *int
 }
 
 func common(fs *flag.FlagSet, cfgPath string, cfg config.Config) commonFlags {
 	return commonFlags{
-		level:    fs.String("level", cfg.Level, "level name, comma-separated level names, or all"),
-		levels:   fs.String("levels", "", "optional alias for -level (comma-separated level names or all)"),
-		neurons:  fs.Int("neurons", cfg.Neurons, "number of simulated neurons"),
-		seed:     fs.Int64("seed", cfg.Seed, "random seed"),
-		maxSteps: fs.Int("max-steps", cfg.MaxSteps, "episode step limit"),
-		out:      fs.String("output-dir", cfg.OutputDir, "output directory"),
-		config:   fs.String("config", cfgPath, "path to JSON configuration file"),
-		mode:     fs.String("network-mode", cfg.NetworkMode, "network mode: connectome or lightweight"),
-		graphDir: fs.String("graph-dir", cfg.GraphDir, "directory containing graph.bin and meta.json"),
-		ticks:    fs.Int("connectome-ticks", cfg.ConnectomeTicks, "simulation ticks for connectome mode"),
+		level:     fs.String("level", cfg.Level, "level name, .txt file path, comma-separated list, or all"),
+		levels:    fs.String("levels", "", "optional alias for -level (comma-separated level names, .txt paths, or all)"),
+		levelsDir: fs.String("levels-dir", cfg.LevelsDir, "directory containing Sokoban .txt level files"),
+		neurons:   fs.Int("neurons", cfg.Neurons, "number of simulated neurons"),
+		seed:      fs.Int64("seed", cfg.Seed, "random seed"),
+		maxSteps:  fs.Int("max-steps", cfg.MaxSteps, "episode step limit"),
+		out:       fs.String("output-dir", cfg.OutputDir, "output directory"),
+		config:    fs.String("config", cfgPath, "path to JSON configuration file"),
+		mode:      fs.String("network-mode", cfg.NetworkMode, "network mode: connectome or lightweight"),
+		graphDir:  fs.String("graph-dir", cfg.GraphDir, "directory containing graph.bin and meta.json"),
+		ticks:     fs.Int("connectome-ticks", cfg.ConnectomeTicks, "simulation ticks for connectome mode"),
 	}
 }
 
-func loadLevels(levelSpec, levelsSpec string) ([]train.Level, error) {
+func loadLevels(levelsDir, levelSpec, levelsSpec string) ([]train.Level, error) {
 	spec := strings.TrimSpace(levelSpec)
 	if strings.TrimSpace(levelsSpec) != "" {
 		spec = strings.TrimSpace(levelsSpec)
@@ -171,7 +189,11 @@ func loadLevels(levelSpec, levelsSpec string) ([]train.Level, error) {
 			continue
 		}
 		if strings.EqualFold(name, "all") {
-			for _, builtIn := range sokoban.LevelNames() {
+			allNames, err := sokoban.LevelNamesInDir(levelsDir)
+			if err != nil {
+				return nil, err
+			}
+			for _, builtIn := range allNames {
 				add(builtIn)
 			}
 			continue
@@ -183,11 +205,15 @@ func loadLevels(levelSpec, levelsSpec string) ([]train.Level, error) {
 	}
 	out := make([]train.Level, 0, len(names))
 	for _, name := range names {
-		b, err := sokoban.Load(name)
+		b, err := sokoban.LoadFromDir(levelsDir, name)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, train.Level{Name: name, Board: b})
+		displayName := name
+		if strings.HasSuffix(strings.ToLower(displayName), ".txt") {
+			displayName = strings.TrimSuffix(filepath.Base(displayName), filepath.Ext(displayName))
+		}
+		out = append(out, train.Level{Name: displayName, Board: b})
 	}
 	return out, nil
 }
@@ -217,7 +243,7 @@ func trainCommand(args []string) {
 	lr := fs.Float64("learning-rate", appCfg.LearningRate, "policy learning rate")
 	gamma := fs.Float64("gamma", appCfg.Gamma, "discount factor")
 	fs.Parse(args)
-	levels, e := loadLevels(*cf.level, *cf.levels)
+	levels, e := loadLevels(*cf.levelsDir, *cf.level, *cf.levels)
 	if e != nil {
 		fatal(e)
 	}
@@ -249,7 +275,7 @@ func evalCommand(args []string) {
 	fs := flag.NewFlagSet("eval", flag.ExitOnError)
 	cf := common(fs, cfgPath, appCfg)
 	fs.Parse(args)
-	levels, e := loadLevels(*cf.level, *cf.levels)
+	levels, e := loadLevels(*cf.levelsDir, *cf.level, *cf.levels)
 	if e != nil {
 		fatal(e)
 	}
@@ -292,7 +318,7 @@ func featuresCommand(args []string) {
 	fs := flag.NewFlagSet("features", flag.ExitOnError)
 	cf := common(fs, cfgPath, appCfg)
 	fs.Parse(args)
-	levels, e := loadLevels(*cf.level, *cf.levels)
+	levels, e := loadLevels(*cf.levelsDir, *cf.level, *cf.levels)
 	if e != nil {
 		fatal(e)
 	}
@@ -317,7 +343,7 @@ func playCommand(args []string) {
 	fs := flag.NewFlagSet("play", flag.ExitOnError)
 	cf := common(fs, cfgPath, appCfg)
 	fs.Parse(args)
-	levels, e := loadLevels(*cf.level, *cf.levels)
+	levels, e := loadLevels(*cf.levelsDir, *cf.level, *cf.levels)
 	if e != nil {
 		fatal(e)
 	}
@@ -335,6 +361,7 @@ func playCommand(args []string) {
 			fmt.Printf("=== %s (%dx%d) ===\n", lvl.Name, b.Width, b.Height)
 		}
 		s := b.Start()
+		visited := map[string]bool{b.Key(s): true}
 		for i := 0; i < *cf.maxSteps && !b.Won(s); i++ {
 			fmt.Printf("\n%s\n", b.Render(s))
 			x, e := f.Extract(b, s)
@@ -355,10 +382,15 @@ func playCommand(args []string) {
 					a = candidate
 				}
 			}
-			s, _, e = b.Step(s, a)
+			next, moved, e := b.Step(s, a)
 			if e != nil {
 				fatal(e)
 			}
+			s = next
+			if !moved || visited[b.Key(s)] {
+				break
+			}
+			visited[b.Key(s)] = true
 			time.Sleep(50 * time.Millisecond)
 		}
 		fmt.Printf("\n%s\nlevel=%s won=%v\n", b.Render(s), lvl.Name, b.Won(s))

@@ -1,11 +1,12 @@
 {
   "level": "level01,level02,level03,level04,level06,level08",
+  "levels_dir": "data/levels",
   "network_mode": "connectome",
   "raw_dir": "data/raw",
   "graph_dir": "data/connectome",
   "output_dir": "results",
   "episodes": 300,
-  "max_steps": 100000,
+  "max_steps": 200,
   "learning_rate": 0.0005,
   "gamma": 0.99,
   "seed": 1,

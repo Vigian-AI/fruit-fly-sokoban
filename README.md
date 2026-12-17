@@ -53,9 +53,9 @@ The downloader validates the remote size, writes to a temporary file, and only p
 a completed file. Existing files with the expected size are skipped. `fly build` streams
 the three MaleCNS Feather tables into the `FLYGRAPH2` sparse graph format.
 
-Training writes `training.csv`, `training.json`, and `checkpoint.json`. The command
-line currently uses the built-in levels in `internal/games/sokoban/levels.go`; the
-matching text copies are in `data/levels`.
+Training writes `training.csv`, `training.json`, and `checkpoint.json`. Level definitions
+are loaded directly from `data/levels/*.txt` (configurable via `-levels-dir` or by passing
+a `.txt` file path to `-level`).
 
 ## Reinforcement Learning
 
@@ -67,15 +67,17 @@ policy empat aksi serta linear value baseline.
 ### Aturan dan Reward
 
 Satu episode dimulai dari posisi awal level dan berakhir ketika level selesai,
-terjadi deadlock, tidak ada aksi legal, atau jumlah langkah mencapai `-max-steps`.
+terjadi deadlock, terdeteksi loop state berulang, tidak ada aksi legal, atau jumlah
+langkah mencapai `-max-steps` (default `200`).
 Pada setiap langkah:
 
 - Aksi yang menabrak dinding atau mendorong box ke posisi yang tidak valid dianggap
   tidak legal dan dikeluarkan dari kandidat policy.
-- Langkah yang legal tetapi tidak memindahkan pemain mendapat reward `-2`.
-- Langkah legal yang memindahkan pemain mendapat reward `-1`.
+- Langkah yang tidak memindahkan pemain atau kembali mengunjungi state sebelumnya
+  mendapat reward `-2`.
+- Langkah legal yang memindahkan pemain ke state baru mendapat reward `-1`.
 - Menyelesaikan level memberikan reward tambahan `+100`.
-- Deadlock memberikan penalti tambahan `-10`.
+- Deadlock atau loop state berulang memberikan penalti tambahan `-10` dan mengakhiri episode.
 - Episode yang mencapai batas langkah tanpa selesai ditandai sebagai timeout.
 
 Dengan demikian, agent didorong untuk menyelesaikan level dengan langkah sesedikit

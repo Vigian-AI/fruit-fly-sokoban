@@ -75,3 +75,31 @@ func TestConfigDefaultsAndCLIOverride(t *testing.T) {
 			*cf.mode, *cf.graphDir, *cf.out, *cf.maxSteps, *cf.seed, *cf.neurons, *cf.ticks, *lr, *gamma)
 	}
 }
+
+func TestLoadLevelsFromTxtDirectoryAndPath(t *testing.T) {
+	dir := t.TempDir()
+	p1 := filepath.Join(dir, "alpha.txt")
+	p2 := filepath.Join(dir, "beta.txt")
+	if err := os.WriteFile(p1, []byte("#####\n#@$.#\n#####\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p2, []byte("######\n#@ $ .#\n######\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := loadLevels(dir, "all", "")
+	if err != nil {
+		t.Fatalf("loadLevels(all): %v", err)
+	}
+	if len(all) != 2 || all[0].Name != "alpha" || all[1].Name != "beta" {
+		t.Fatalf("unexpected levels from dir: %+v", all)
+	}
+
+	direct, err := loadLevels("", p1, "")
+	if err != nil {
+		t.Fatalf("loadLevels(direct path): %v", err)
+	}
+	if len(direct) != 1 || direct[0].Name != "alpha" {
+		t.Fatalf("unexpected direct path level: %+v", direct)
+	}
+}

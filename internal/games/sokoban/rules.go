@@ -18,10 +18,18 @@ func delta(a game.Action) game.Position {
 	}
 }
 
+func (b Board) inBounds(p game.Position) bool {
+	return p.Row >= 0 && p.Row < b.Height && p.Col >= 0 && p.Col < b.Width
+}
+
+func (b Board) blocked(p game.Position) bool {
+	return !b.inBounds(p) || b.Walls[p]
+}
+
 func (b Board) Legal(s State, a game.Action) bool {
 	d := delta(a)
 	next := position(s.Player.Row+d.Row, s.Player.Col+d.Col)
-	if b.Walls[next] {
+	if b.blocked(next) {
 		return false
 	}
 	i := boxAt(s, next)
@@ -29,7 +37,7 @@ func (b Board) Legal(s State, a game.Action) bool {
 		return true
 	}
 	beyond := position(next.Row+d.Row, next.Col+d.Col)
-	return !b.Walls[beyond] && boxAt(s, beyond) < 0
+	return !b.blocked(beyond) && boxAt(s, beyond) < 0
 }
 
 func boxAt(s State, p game.Position) int {
@@ -71,8 +79,8 @@ func (b Board) Deadlocked(s State) bool {
 		if b.Targets[p] {
 			continue
 		}
-		if (b.Walls[position(p.Row-1, p.Col)] || b.Walls[position(p.Row+1, p.Col)]) &&
-			(b.Walls[position(p.Row, p.Col-1)] || b.Walls[position(p.Row, p.Col+1)]) {
+		if (b.blocked(position(p.Row-1, p.Col)) || b.blocked(position(p.Row+1, p.Col))) &&
+			(b.blocked(position(p.Row, p.Col-1)) || b.blocked(position(p.Row, p.Col+1))) {
 			return true
 		}
 	}

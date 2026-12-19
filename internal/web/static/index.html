@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sokoban Fruit Fly — RL & Manual Arena</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">🪰</div>
+        <div>
+          <h1>Sokoban Fruit Fly</h1>
+          <p class="subtitle">Drosophila Connectome &amp; LIF Spiking RL + Manual Play Arena</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="control-pill">
+          <label for="network-mode">Network</label>
+          <select id="network-mode">
+            <option value="lightweight">Lightweight LIF (64n)</option>
+            <option value="connectome">MaleCNS Connectome (164k → 1024)</option>
+          </select>
+        </div>
+        <span id="checkpoint-badge" class="badge badge-muted">Memeriksa checkpoint...</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <!-- Left: Level Selector -->
+      <aside class="panel levels-panel">
+        <div class="panel-header">
+          <h2>Levels (1–12)</h2>
+          <span id="solved-summary" class="chip">0/12</span>
+        </div>
+        <div id="level-list" class="level-list"></div>
+      </aside>
+
+      <!-- Center: Interactive Sokoban Arena -->
+      <section class="panel arena-panel">
+        <div class="arena-header">
+          <div class="mode-tabs" role="tablist">
+            <button id="tab-manual" class="tab active" role="tab" aria-selected="true">🎮 Main Manual</button>
+            <button id="tab-agent" class="tab" role="tab" aria-selected="false">🤖 Nonton Agen RL</button>
+          </div>
+
+          <div class="level-meta">
+            <span id="current-level-title" class="level-title">level01</span>
+            <span id="current-level-size" class="chip">5×5</span>
+          </div>
+        </div>
+
+        <div class="status-strip">
+          <div class="stat">
+            <span class="stat-label">Langkah</span>
+            <strong id="stat-steps">0</strong>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Dorong</span>
+            <strong id="stat-pushes">0</strong>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Box di Target</span>
+            <strong id="stat-boxes">0/0</strong>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Status</span>
+            <strong id="stat-status" class="status-playing">Bermain</strong>
+          </div>
+        </div>
+
+        <div class="board-stage">
+          <canvas id="board-canvas" width="520" height="400"></canvas>
+          <div id="board-overlay" class="board-overlay hidden">
+            <div class="overlay-card">
+              <div id="overlay-emoji" class="overlay-emoji">🎉</div>
+              <h3 id="overlay-title">Level Selesai!</h3>
+              <p id="overlay-text"></p>
+              <div class="overlay-actions">
+                <button id="overlay-retry" class="btn btn-secondary">Ulangi</button>
+                <button id="overlay-next" class="btn btn-primary">Level Berikutnya →</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Manual controls -->
+        <div id="manual-controls" class="controls-bar">
+          <div class="dpad" aria-label="Kontrol Arah">
+            <button class="dpad-btn" data-dir="UP" title="Atas (W / ↑)">▲</button>
+            <div class="dpad-mid">
+              <button class="dpad-btn" data-dir="LEFT" title="Kiri (A / ←)">◀</button>
+              <button class="dpad-btn" data-dir="DOWN" title="Bawah (S / ↓)">▼</button>
+              <button class="dpad-btn" data-dir="RIGHT" title="Kanan (D / →)">▶</button>
+            </div>
+          </div>
+
+          <div class="action-buttons">
+            <button id="btn-undo" class="btn btn-secondary">↩ Undo (Z)</button>
+            <button id="btn-reset" class="btn btn-secondary">⟳ Reset (R)</button>
+            <button id="btn-hint" class="btn btn-accent">💡 Saran Agen RL</button>
+          </div>
+        </div>
+
+        <!-- Agent controls -->
+        <div id="agent-controls" class="controls-bar hidden">
+          <div class="action-buttons">
+            <button id="btn-agent-play" class="btn btn-primary">▶ Mulai</button>
+            <button id="btn-agent-step" class="btn btn-secondary">⏭ 1 Langkah</button>
+            <button id="btn-agent-reset" class="btn btn-secondary">⟳ Reset</button>
+          </div>
+          <label class="speed-control">
+            <span>Kecepatan: <strong id="speed-label">180ms</strong></span>
+            <input id="speed-slider" type="range" min="40" max="600" step="20" value="180" />
+          </label>
+        </div>
+
+        <p class="kbd-help">
+          Keyboard: <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> atau <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> bergerak ·
+          <kbd>Z</kbd> undo · <kbd>R</kbd> reset · <kbd>[</kbd> / <kbd>]</kbd> ganti level
+        </p>
+      </section>
+
+      <!-- Right: RL Brain, Eval & Training -->
+      <aside class="panel inspector-panel">
+        <section class="inspector-section">
+          <div class="panel-header">
+            <h2>Aktivitas Agen RL</h2>
+            <span id="inference-ms" class="chip">— ms</span>
+          </div>
+          <div class="prob-bars">
+            <div class="prob-row">
+              <span>UP</span>
+              <div class="bar-track"><div id="prob-UP" class="bar-fill"></div></div>
+              <span id="prob-val-UP" class="prob-num">0%</span>
+            </div>
+            <div class="prob-row">
+              <span>DOWN</span>
+              <div class="bar-track"><div id="prob-DOWN" class="bar-fill"></div></div>
+              <span id="prob-val-DOWN" class="prob-num">0%</span>
+            </div>
+            <div class="prob-row">
+              <span>LEFT</span>
+              <div class="bar-track"><div id="prob-LEFT" class="bar-fill"></div></div>
+              <span id="prob-val-LEFT" class="prob-num">0%</span>
+            </div>
+            <div class="prob-row">
+              <span>RIGHT</span>
+              <div class="bar-track"><div id="prob-RIGHT" class="bar-fill"></div></div>
+              <span id="prob-val-RIGHT" class="prob-num">0%</span>
+            </div>
+          </div>
+          <div class="brain-metrics">
+            <div><span>Aksi Terpilih</span><strong id="brain-action">—</strong></div>
+            <div><span>Value V(s)</span><strong id="brain-value">—</strong></div>
+            <div><span>Neuron Aktif</span><strong id="brain-spikes">—</strong></div>
+          </div>
+        </section>
+
+        <section class="inspector-section">
+          <div class="panel-header">
+            <h2>Evaluasi Model (5 Indikator)</h2>
+            <button id="btn-eval-all" class="btn btn-sm btn-primary">Jalankan Eval</button>
+          </div>
+          <div id="eval-summary" class="eval-summary muted">Klik "Jalankan Eval" untuk menguji checkpoint pada 12 level.</div>
+
+          <div class="indicator-grid">
+            <div class="indicator-card">
+              <span class="ind-label">1. Tingkat Keberhasilan</span>
+              <strong id="ind-success">—</strong>
+              <small id="ind-success-sub" class="muted">Persentase level selesai</small>
+            </div>
+            <div class="indicator-card">
+              <span class="ind-label">2. Efisiensi Langkah</span>
+              <strong id="ind-efficiency">—</strong>
+              <small id="ind-efficiency-sub" class="muted">Rata-rata langkah s.d. tujuan</small>
+            </div>
+            <div class="indicator-card">
+              <span class="ind-label">3. Konvergensi</span>
+              <strong id="ind-convergence">—</strong>
+              <small id="ind-convergence-sub" class="muted">Episode hingga stabil</small>
+            </div>
+            <div class="indicator-card">
+              <span class="ind-label">4. Efektivitas Pelatihan</span>
+              <strong id="ind-effectiveness">—</strong>
+              <small id="ind-effectiveness-sub" class="muted">Δ keberhasilan saat training</small>
+            </div>
+            <div class="indicator-card indicator-wide">
+              <span class="ind-label">5. Generalisasi (Unseen Levels)</span>
+              <strong id="ind-generalization">—</strong>
+              <small id="ind-generalization-sub" class="muted">Keberhasilan pada level belum dilatih</small>
+            </div>
+          </div>
+
+          <div class="eval-table-wrap">
+            <table class="eval-table">
+              <thead>
+                <tr>
+                  <th>Level</th>
+                  <th>Split</th>
+                  <th>Hasil</th>
+                  <th>Step</th>
+                  <th>Reward</th>
+                </tr>
+              </thead>
+              <tbody id="eval-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="inspector-section">
+          <div class="panel-header">
+            <h2>Training RL</h2>
+            <span id="train-status" class="chip">Siap</span>
+          </div>
+          <div class="train-grid">
+            <label>
+              Target Level
+              <select id="train-levels">
+                <option value="all">Semua (level01–level12)</option>
+                <option value="current">Level aktif saja</option>
+                <option value="level01,level02,level03,level04,level06,level08">Default Config (6 level)</option>
+              </select>
+            </label>
+            <label>
+              Episodes
+              <input id="train-episodes" type="number" min="10" max="5000" value="600" />
+            </label>
+            <label>
+              Max Steps
+              <input id="train-max-steps" type="number" min="10" max="500" value="80" />
+            </label>
+            <label>
+              Learning Rate
+              <input id="train-lr" type="number" step="0.0005" min="0.0001" max="0.5" value="0.01" />
+            </label>
+          </div>
+          <button id="btn-train" class="btn btn-accent full-width">🚀 Mulai Training &amp; Update Checkpoint</button>
+
+          <div class="chart-box">
+            <div class="chart-header">
+              <span>Kurva Reward Training</span>
+              <span id="chart-meta" class="muted">—</span>
+            </div>
+            <canvas id="training-chart" width="320" height="120"></canvas>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

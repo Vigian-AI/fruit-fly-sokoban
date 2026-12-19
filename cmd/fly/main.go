@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"sokoban-fruit-fly/internal/games/sokoban"
 	"sokoban-fruit-fly/internal/readout"
 	"sokoban-fruit-fly/internal/train"
+	"sokoban-fruit-fly/internal/web"
 )
 
 func main() {
@@ -39,12 +41,14 @@ func main() {
 		featuresCommand(os.Args[2:])
 	case "play":
 		playCommand(os.Args[2:])
+	case "web":
+		webCommand(os.Args[2:])
 	default:
 		usage()
 	}
 }
 
-func usage() { fmt.Println("fly {games|download|build|features|train|eval|play} [options]") }
+func usage() { fmt.Println("fly {games|download|build|features|train|eval|play|web} [options]") }
 
 func extractConfigPath(args []string) string {
 	path := config.DefaultPath
@@ -248,7 +252,13 @@ func evalCommand(args []string) {
 	}
 	fs := flag.NewFlagSet("eval", flag.ExitOnError)
 	cf := common(fs, cfgPath, appCfg)
+	trainLevelsFlag := fs.String("train-levels", "", "optional comma-separated training levels for generalization split (defaults to levels found in training.json)")
+	metricsPathFlag := fs.String("training-metrics", "", "optional path to training.json (defaults to <output-dir>/training.json)")
+	convWindow := fs.Int("convergence-window", 0, "rolling window size for convergence detection (0=auto)")
+	convTolerance := fs.Float64("convergence-tolerance", 5.0, "stability tolerance in percentage points for convergence")
+	saveReport := fs.Bool("save-report", true, "save full evaluation report to <output-dir>/evaluation.json")
 	fs.Parse(args)
+
 	levels, e := loadLevels(*cf.level, *cf.levels)
 	if e != nil {
 		fatal(e)
@@ -257,30 +267,47 @@ func evalCommand(args []string) {
 	if e != nil {
 		fatal(e)
 	}
-	p, e := readout.Load(filepath.Join(*cf.out, "checkpoint.json"))
+	ckptPath := filepath.Join(*cf.out, "checkpoint.json")
+	p, e := readout.Load(ckptPath)
 	if e != nil {
 		fatal(e)
 	}
-	if len(levels) == 1 {
-		r, e := eval.Run(levels[0].Board, p, f, *cf.maxSteps)
-		if e != nil {
-			fatal(e)
-		}
-		r.Level = levels[0].Name
-		v, _ := json.MarshalIndent(r, "", "  ")
-		fmt.Println(string(v))
-		return
+
+	metricsPath := strings.TrimSpace(*metricsPathFlag)
+	if metricsPath == "" {
+		metricsPath = filepath.Join(*cf.out, "training.json")
 	}
-	results := make([]eval.Result, 0, len(levels))
-	for _, lvl := range levels {
-		r, e := eval.Run(lvl.Board, p, f, *cf.maxSteps)
-		if e != nil {
-			fatal(e)
+	trainingMetrics, _ := eval.LoadTrainingMetrics(metricsPath)
+
+	var trainedLevels []string
+	if strings.TrimSpace(*trainLevelsFlag) != "" {
+		tl, err := loadLevels(*trainLevelsFlag, "")
+		if err != nil {
+			fatal(err)
 		}
-		r.Level = lvl.Name
-		results = append(results, r)
+		for _, l := range tl {
+			trainedLevels = append(trainedLevels, l.Name)
+		}
 	}
-	v, _ := json.MarshalIndent(results, "", "  ")
+
+	report, e := eval.RunSuite(levels, p, f, eval.SuiteOptions{
+		Mode:                 *cf.mode,
+		Checkpoint:           ckptPath,
+		MaxSteps:             *cf.maxSteps,
+		TrainingMetrics:      trainingMetrics,
+		TrainedLevels:        trainedLevels,
+		ConvergenceWindow:    *convWindow,
+		ConvergenceTolerance: *convTolerance,
+	})
+	if e != nil {
+		fatal(e)
+	}
+	if *saveReport {
+		if err := eval.SaveReport(filepath.Join(*cf.out, "evaluation.json"), report); err != nil {
+			fatal(err)
+		}
+	}
+	v, _ := json.MarshalIndent(report, "", "  ")
 	fmt.Println(string(v))
 }
 
@@ -362,6 +389,40 @@ func playCommand(args []string) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		fmt.Printf("\n%s\nlevel=%s won=%v\n", b.Render(s), lvl.Name, b.Won(s))
+	}
+}
+
+func webCommand(args []string) {
+	cfgPath, appCfg, err := loadCommandConfig(args)
+	if err != nil {
+		fatal(err)
+	}
+	fs := flag.NewFlagSet("web", flag.ExitOnError)
+	cf := common(fs, cfgPath, appCfg)
+	addr := fs.String("addr", ":8080", "HTTP listen address for Web UI")
+	fs.Parse(args)
+
+	appCfg.Neurons = *cf.neurons
+	appCfg.Seed = *cf.seed
+	appCfg.MaxSteps = *cf.maxSteps
+	appCfg.GraphDir = *cf.graphDir
+	appCfg.ConnectomeTicks = *cf.ticks
+
+	srv := web.NewServer(web.Options{
+		Config:    appCfg,
+		OutputDir: *cf.out,
+		Mode:      *cf.mode,
+	})
+
+	url := *addr
+	if strings.HasPrefix(url, ":") {
+		url = "http://localhost" + url
+	} else if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		url = "http://" + url
+	}
+	fmt.Printf("Sokoban Fruit Fly Web UI listening on %s (mode=%s, output-dir=%s)\n", url, *cf.mode, *cf.out)
+	if err := http.ListenAndServe(*addr, srv.Handler()); err != nil {
+		fatal(err)
 	}
 }
 

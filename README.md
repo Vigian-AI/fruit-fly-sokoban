@@ -24,6 +24,7 @@ go run ./cmd/fly features -level level01
 go run ./cmd/fly train -episodes 100 -output-dir results
 go run ./cmd/fly eval -output-dir results
 go run ./cmd/fly play -output-dir results
+go run ./cmd/fly web -addr :8080
 ```
 
 Level bawaan yang tersedia adalah `level01` sampai `level12`. Gunakan `-level` atau
@@ -53,9 +54,31 @@ The downloader validates the remote size, writes to a temporary file, and only p
 a completed file. Existing files with the expected size are skipped. `fly build` streams
 the three MaleCNS Feather tables into the `FLYGRAPH2` sparse graph format.
 
-Training writes `training.csv`, `training.json`, and `checkpoint.json`. The command
-line currently uses the built-in levels in `internal/games/sokoban/levels.go`; the
-matching text copies are in `data/levels`.
+Training writes `training.csv`, `training.json`, and `checkpoint.json`, while `fly eval`
+writes the full 5-indicator report to `evaluation.json`. The command line currently uses
+the built-in levels in `internal/games/sokoban/levels.go`; the matching text copies are in
+`data/levels`.
+
+### Web UI Interaktif (`fly web`)
+
+Project ini juga menyediakan antarmuka web lokal (`internal/web`) untuk bermain secara
+manual maupun mengamati dan mengevaluasi agen RL langsung dari browser:
+
+```text
+go run ./cmd/fly web -addr :8080
+```
+
+Buka `http://localhost:8080` untuk mengakses:
+
+- **Main Manual**: bermain Sokoban langsung menggunakan keyboard (`↑↓←→` / `WASD`), `Z`
+  untuk undo, `R` untuk reset, `[` / `]` untuk berpindah level, deteksi deadlock, serta
+  tombol **Saran Agen RL**.
+- **Nonton Agen RL**: menjalankan checkpoint secara otomatis atau per langkah lengkap
+  dengan visualisasi probabilitas empat aksi (`UP`, `DOWN`, `LEFT`, `RIGHT`), estimasi
+  `Value V(s)`, jumlah neuron aktif, dan waktu inferensi.
+- **Evaluasi Model (5 Indikator) & Training**: menjalankan evaluasi 12 level dengan split
+  `Train`/`Unseen`, melihat ringkasan 5 indikator evaluasi, serta melatih ulang model pada
+  mode `lightweight` maupun `connectome` lengkap dengan kurva reward training.
 
 ## Reinforcement Learning
 
@@ -235,12 +258,42 @@ Berbeda dari training, evaluasi tidak melakukan eksplorasi dan tidak memperbarui
 policy. Pada setiap kondisi, agent memilih aksi legal dengan probabilitas tertinggi,
 sehingga hasil evaluasi menunjukkan perilaku terbaik yang dipilih oleh checkpoint.
 
-Selama evaluasi, sistem mencatat apakah level berhasil diselesaikan, total reward,
-jumlah langkah, dan waktu inferensi. Reward membantu menunjukkan kualitas keseluruhan
-perjalanan agent, jumlah langkah menunjukkan efisiensi penyelesaian, sedangkan waktu
-inferensi menggambarkan biaya komputasi pengambilan keputusan. Jika agent mengalami
-deadlock, tidak memiliki aksi legal, atau mencapai batas langkah, episode dinyatakan
-tidak berhasil.
+Selama evaluasi, sistem mencatat apakah setiap level berhasil diselesaikan, mengalami
+deadlock, atau mencapai batas langkah (`timeout`), beserta total reward, jumlah langkah,
+waktu inferensi, dan status apakah level tersebut termasuk data latih (`seen_in_training`).
+Laporan evaluasi lengkap dicetak dalam format JSON dan disimpan otomatis ke
+`<output-dir>/evaluation.json`.
+
+#### Indikator Evaluasi Model
+
+Evaluator (`internal/eval`) mengukur kinerja model menggunakan lima indikator utama:
+
+| Indikator | Field JSON | Pengukuran |
+| --- | --- | --- |
+| **Tingkat keberhasilan** | `success_rate` | Persentase level evaluasi yang berhasil diselesaikan (`solved_levels / total_levels × 100%`). |
+| **Efisiensi langkah** | `step_efficiency` | Rata-rata jumlah langkah sampai tujuan tercapai pada level yang berhasil diselesaikan (`avg_steps_solved`), dilengkapi `min_steps_solved`, `max_steps_solved`, dan `avg_steps_all`. |
+| **Konvergensi** | `convergence` | Jumlah episode yang dibutuhkan hingga performa stabil berdasarkan *rolling success rate* (window otomatis 5–20 episode) yang bertahan dalam toleransi `±5%` terhadap performa akhir (`episodes_to_converge`, `converged`, `status`). |
+| **Efektivitas pelatihan** | `training_effectiveness` | Perubahan tingkat keberhasilan selama training (`delta_success_pct = final_success_pct - initial_success_pct` antara 20% episode awal dan 20% episode akhir), dilengkapi tren empat fase/kuartil (`phase_success_rates_pct`) dan perubahan rata-rata reward (`delta_avg_reward`). |
+| **Generalisasi** | `generalization` | Keberhasilan pada level yang belum pernah digunakan selama training (`unseen_success_rate_pct`, `unseen_solved / unseen_total`, `unseen_avg_steps_solved`) dibandingkan level training (`seen_success_rate_pct`) beserta selisihnya (`generalization_gap_pct`). |
+
+Untuk menghitung indikator **konvergensi**, **efektivitas pelatihan**, dan **generalisasi**,
+`fly eval` secara otomatis membaca `<output-dir>/training.json` dan mendeteksi daftar
+level yang pernah dipakai saat training. Contoh pengukuran lengkap termasuk generalisasi
+(latih pada 6 level default lalu evaluasi pada seluruh 12 level):
+
+```text
+go run ./cmd/fly train -network-mode lightweight -levels level01,level02,level03,level04,level06,level08 -episodes 600 -max-steps 80 -learning-rate 0.01 -output-dir results/lightweight
+go run ./cmd/fly eval -network-mode lightweight -levels all -max-steps 80 -output-dir results/lightweight
+```
+
+Opsi tambahan pada `fly eval`:
+
+- `-train-levels`: menentukan manual daftar level training (dipisahkan koma) jika ingin
+  meng-override deteksi otomatis dari `training.json`.
+- `-training-metrics`: path khusus menuju file `training.json`.
+- `-convergence-window`: ukuran *rolling window* untuk deteksi konvergensi (`0` = otomatis).
+- `-convergence-tolerance`: toleransi stabilitas dalam persentase poin (default `5.0`).
+- `-save-report`: menyimpan laporan JSON ke `<output-dir>/evaluation.json` (default `true`).
 
 Perbandingan antarhasil evaluasi hanya bermakna jika level, seed, jumlah neuron,
 network mode, dan checkpoint digunakan secara konsisten. Dengan cara ini, perubahan
@@ -259,6 +312,8 @@ return. Illegal actions are excluded before softmax.
 
 ## Limitations
 
-The current version provides a lightweight network by default and small deterministic
-levels. Connectome mode requires the downloaded tables and a built `FLYGRAPH2` graph.
-Training metrics are execution outputs and are not pre-filled with experimental claims.
+Connectome mode (`-network-mode connectome`) is enabled by default in `configs/default.json`
+and requires a built `FLYGRAPH2` graph (`data/connectome/graph.bin` and `meta.json`);
+`-network-mode lightweight` provides a fast random LIF fallback for rapid multi-level
+experimentation. Training and evaluation metrics are execution outputs and are not
+pre-filled with experimental claims.

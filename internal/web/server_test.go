@@ -114,6 +114,26 @@ func TestWebEndpoints(t *testing.T) {
 			t.Fatalf("SSE stream missing done event:\n%s", body)
 		}
 	})
+
+	t.Run("POST /api/eval", func(t *testing.T) {
+		body := bytes.NewBufferString(`{"network_mode":"lightweight","neurons":64,"levels":"level01,level02","max_steps":20,"random_episodes":3}`)
+		req := httptest.NewRequest(http.MethodPost, "/api/eval", body)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		var rep eval.Report
+		if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
+			t.Fatalf("invalid eval report json: %v", err)
+		}
+		if rep.SuccessRate.TotalLevels != 2 || len(rep.Results) != 2 {
+			t.Fatalf("unexpected eval report totals: %+v", rep.SuccessRate)
+		}
+		if rep.Results[0].RandomBaseline == nil || rep.Results[0].RandomBaseline.Episodes != 3 {
+			t.Fatalf("expected random_baseline with 3 episodes, got %+v", rep.Results[0].RandomBaseline)
+		}
+	})
 }
 
 func TestTrainingConvergesLevel01AndLogsLevel02(t *testing.T) {

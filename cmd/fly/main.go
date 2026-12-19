@@ -343,6 +343,11 @@ func evalCommand(args []string) {
 	cf := common(fs, cfgPath, appCfg)
 	randomEpisodes := fs.Int("random-episodes", 0, "number of random-policy episodes per level for baseline comparison")
 	randomOnly := fs.Bool("random-only", false, "evaluate only the random baseline without loading checkpoint.json")
+	trainLevelsFlag := fs.String("train-levels", "", "optional comma-separated training levels for generalization split (defaults to levels found in training.json)")
+	metricsPathFlag := fs.String("training-metrics", "", "optional path to training.json (defaults to <output-dir>/training.json)")
+	convWindow := fs.Int("convergence-window", 0, "rolling window size for convergence detection (0=auto)")
+	convTolerance := fs.Float64("convergence-tolerance", 5.0, "stability tolerance in percentage points for convergence")
+	saveReport := fs.Bool("save-report", true, "save full 5-indicator evaluation report to <output-dir>/evaluation.json")
 	fs.Parse(args)
 	levels, e := loadLevels(*cf.levelsDir, *cf.level, *cf.levels)
 	if e != nil {
@@ -380,44 +385,49 @@ func evalCommand(args []string) {
 	if e != nil {
 		fatal(e)
 	}
-	p, e := readout.Load(filepath.Join(*cf.out, "checkpoint.json"))
+	ckptPath := filepath.Join(*cf.out, "checkpoint.json")
+	p, e := readout.Load(ckptPath)
 	if e != nil {
 		fatal(e)
 	}
-	if len(levels) == 1 {
-		r, e := eval.Run(levels[0].Board, p, f, *cf.maxSteps)
-		if e != nil {
-			fatal(e)
-		}
-		r.Level = levels[0].Name
-		if *randomEpisodes > 0 {
-			rb, err := eval.RunRandom(levels[0].Board, *cf.maxSteps, *cf.seed, *randomEpisodes)
-			if err != nil {
-				fatal(err)
-			}
-			r.RandomBaseline = &rb
-		}
-		v, _ := json.MarshalIndent(r, "", "  ")
-		fmt.Println(string(v))
-		return
+
+	metricsPath := strings.TrimSpace(*metricsPathFlag)
+	if metricsPath == "" {
+		metricsPath = filepath.Join(*cf.out, "training.json")
 	}
-	results := make([]eval.Result, 0, len(levels))
-	for i, lvl := range levels {
-		r, e := eval.Run(lvl.Board, p, f, *cf.maxSteps)
-		if e != nil {
-			fatal(e)
+	trainingMetrics, _ := eval.LoadTrainingMetrics(metricsPath)
+
+	var trainedLevels []string
+	if strings.TrimSpace(*trainLevelsFlag) != "" {
+		tl, err := loadLevels(*cf.levelsDir, *trainLevelsFlag, "")
+		if err != nil {
+			fatal(err)
 		}
-		r.Level = lvl.Name
-		if *randomEpisodes > 0 {
-			rb, err := eval.RunRandom(lvl.Board, *cf.maxSteps, *cf.seed+int64(i), *randomEpisodes)
-			if err != nil {
-				fatal(err)
-			}
-			r.RandomBaseline = &rb
+		for _, l := range tl {
+			trainedLevels = append(trainedLevels, l.Name)
 		}
-		results = append(results, r)
 	}
-	v, _ := json.MarshalIndent(results, "", "  ")
+
+	report, e := eval.RunSuite(levels, p, f, eval.SuiteOptions{
+		Mode:                 *cf.mode,
+		Checkpoint:           ckptPath,
+		MaxSteps:             *cf.maxSteps,
+		TrainingMetrics:      trainingMetrics,
+		TrainedLevels:        trainedLevels,
+		ConvergenceWindow:    *convWindow,
+		ConvergenceTolerance: *convTolerance,
+		RandomEpisodes:       *randomEpisodes,
+		Seed:                 *cf.seed,
+	})
+	if e != nil {
+		fatal(e)
+	}
+	if *saveReport {
+		if err := eval.SaveReport(filepath.Join(*cf.out, "evaluation.json"), report); err != nil {
+			fatal(err)
+		}
+	}
+	v, _ := json.MarshalIndent(report, "", "  ")
 	fmt.Println(string(v))
 }
 

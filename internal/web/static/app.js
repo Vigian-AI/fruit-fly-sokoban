@@ -904,6 +904,100 @@
     await fetch("/api/train/stop", { method: "POST" });
   });
 
+  // ==================== TAB 4: EVALUASI 5 INDIKATOR ====================
+  async function runEvaluation() {
+    const btn = $("eval-run");
+    const banner = $("eval-banner");
+    btn.disabled = true;
+    btn.textContent = "Mengevaluasi...";
+    banner.textContent = "Menjalankan evaluasi 5 indikator...";
+    banner.className = "banner banner-info";
+
+    try {
+      const payload = {
+        network_mode: $("eval-network").value,
+        neurons: parseInt($("eval-neurons").value, 10) || 256,
+        levels: $("eval-levels").value.trim() || "all",
+        max_steps: parseInt($("eval-maxsteps").value, 10) || 100,
+        random_episodes: parseInt($("eval-random").value, 10) || 0,
+        save_report: $("eval-save").checked,
+      };
+      const res = await fetch("/api/eval", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Evaluasi gagal");
+      }
+
+      const sr = data.success_rate || {};
+      $("ev-success").textContent = `${(sr.rate_pct ?? 0).toFixed(1)}%`;
+      $("ev-success-sub").textContent = `${sr.solved_levels ?? 0} / ${sr.total_levels ?? 0} level selesai`;
+
+      const se = data.step_efficiency || {};
+      $("ev-steps").textContent = se.solved_levels > 0 ? `${se.avg_steps_solved.toFixed(1)}` : "—";
+      $("ev-steps-sub").textContent = se.solved_levels > 0
+        ? `Min ${se.min_steps_solved} · Max ${se.max_steps_solved} · Semua ${(se.avg_steps_all ?? 0).toFixed(1)}`
+        : `Rata-rata semua level: ${(se.avg_steps_all ?? 0).toFixed(1)}`;
+
+      const cv = data.convergence || {};
+      $("ev-conv").textContent = cv.available ? (cv.converged ? `Ep ${cv.episodes_to_converge}` : "Belum") : "N/A";
+      $("ev-conv-sub").textContent = cv.status || "Data training tidak tersedia";
+
+      const ef = data.training_effectiveness || {};
+      const sign = (ef.delta_success_pct ?? 0) >= 0 ? "+" : "";
+      $("ev-eff").textContent = ef.available ? `${sign}${(ef.delta_success_pct ?? 0).toFixed(1)}%` : "N/A";
+      $("ev-eff-sub").textContent = ef.available
+        ? `Awal ${ef.initial_success_pct.toFixed(1)}% → Akhir ${ef.final_success_pct.toFixed(1)}% (ΔReward ${ef.delta_avg_reward >= 0 ? "+" : ""}${ef.delta_avg_reward.toFixed(1)})`
+        : "Jalankan training untuk mengukur efektivitas";
+
+      const gn = data.generalization || {};
+      $("ev-gen").textContent = gn.available ? `${(gn.unseen_success_rate_pct ?? 0).toFixed(1)}%` : "N/A";
+      $("ev-gen-sub").textContent = gn.available
+        ? `Unseen ${gn.unseen_solved}/${gn.unseen_total} · Seen ${gn.seen_solved}/${gn.seen_total} · Gap ${gn.generalization_gap_pct.toFixed(1)}%`
+        : (gn.note || "Semua level ada di training");
+
+      $("eval-meta").textContent = `Mode: ${data.mode || payload.network_mode} · Sumber: ${data.checkpoint || "-"} · Avg Reward: ${(data.avg_reward ?? 0).toFixed(1)} · Total Inferensi: ${data.total_inference_ms ?? 0} ms`;
+
+      const tbody = $("eval-table-body");
+      tbody.innerHTML = "";
+      for (const r of (data.results || [])) {
+        const tr = document.createElement("tr");
+        const splitLabel = r.seen_in_training === true ? "Train" : (r.seen_in_training === false ? "Unseen" : "—");
+        const statusLabel = r.success ? "Menang" : (r.deadlock ? "Deadlock" : (r.loop ? "Loop" : "Timeout"));
+        const statusCls = r.success ? "pos" : "neg";
+        const rbText = r.random_baseline
+          ? `${(r.random_baseline.success_rate * 100).toFixed(0)}% (${r.random_baseline.successes}/${r.random_baseline.episodes})`
+          : "—";
+        tr.innerHTML = `
+          <td><strong>${r.level}</strong></td>
+          <td>${splitLabel}</td>
+          <td class="${statusCls}"><strong>${statusLabel}</strong></td>
+          <td>${r.steps}</td>
+          <td>${Number(r.reward).toFixed(1)}</td>
+          <td>${r.inference_ms}</td>
+          <td>${rbText}</td>
+        `;
+        tbody.appendChild(tr);
+      }
+
+      banner.textContent = `Evaluasi selesai: ${sr.solved_levels ?? 0}/${sr.total_levels ?? 0} level berhasil (${(sr.rate_pct ?? 0).toFixed(1)}%).`;
+      banner.className = (sr.solved_levels ?? 0) > 0 ? "banner banner-win" : "banner banner-info";
+    } catch (err) {
+      banner.textContent = err.message || "Gagal menjalankan evaluasi.";
+      banner.className = "banner banner-dead";
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "▶ Jalankan Evaluasi";
+    }
+  }
+
+  if ($("eval-run")) {
+    $("eval-run").addEventListener("click", runEvaluation);
+  }
+
   // ==================== BOOT ====================
   async function boot() {
     showStage("state");

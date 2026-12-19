@@ -41,6 +41,9 @@
     <button class="tab" data-tab="learn" role="tab" aria-selected="false">
       <span class="tab-dot"></span> Cara ML Belajar
     </button>
+    <button class="tab" data-tab="eval" role="tab" aria-selected="false">
+      <span class="tab-dot"></span> Evaluasi (5 Indikator)
+    </button>
   </nav>
 
   <main class="container">
@@ -430,6 +433,112 @@
             <li><strong>Value Baseline (<code>ValueWeights</code>, <code>ValueBias</code>)</strong>: menebak total return <code>V(s)</code> agar variansi pembaruan gradien lebih rendah.</li>
             <li>Pembaruan dilakukan <strong>sekali di akhir setiap episode</strong> (<em>on-policy Monte Carlo</em>).</li>
           </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: EVALUASI 5 INDIKATOR ==================== -->
+    <section id="tab-eval" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Evaluasi Model (5 Indikator)</h2>
+            <p class="muted">Mengukur Tingkat Keberhasilan, Efisiensi Langkah, Konvergensi, Efektivitas Pelatihan, dan Generalisasi pada level yang belum pernah dilatih.</p>
+          </div>
+          <div class="btn-row">
+            <button id="eval-run" class="btn btn-primary">▶ Jalankan Evaluasi</button>
+          </div>
+        </div>
+
+        <div class="train-controls">
+          <div class="field">
+            <label for="eval-network">Mode Jaringan</label>
+            <select id="eval-network" class="select">
+              <option value="lightweight">lightweight (LIF cepat)</option>
+              <option value="connectome">connectome (FlyEM MaleCNS)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="eval-neurons">Neuron (LIF)</label>
+            <select id="eval-neurons" class="select">
+              <option value="64">64</option>
+              <option value="128">128</option>
+              <option value="256" selected>256</option>
+              <option value="512">512</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="eval-levels">Cakupan Level</label>
+            <input id="eval-levels" class="input" type="text" value="all" placeholder="all atau level01,level02" />
+          </div>
+          <div class="field">
+            <label for="eval-maxsteps">Max Steps</label>
+            <input id="eval-maxsteps" class="input" type="number" min="10" max="500" value="100" />
+          </div>
+          <div class="field">
+            <label for="eval-random">Baseline Acak (ep)</label>
+            <input id="eval-random" class="input" type="number" min="0" max="100" value="10" />
+          </div>
+          <div class="field checkbox-field">
+            <label><input id="eval-save" type="checkbox" checked /> Simpan <code>evaluation.json</code></label>
+          </div>
+        </div>
+
+        <div id="eval-banner" class="banner hidden"></div>
+
+        <div class="eval-indicators">
+          <div class="eval-card">
+            <span class="stat-label">1. Tingkat Keberhasilan</span>
+            <strong id="ev-success" class="eval-big">—</strong>
+            <small id="ev-success-sub" class="muted">Belum dievaluasi</small>
+          </div>
+          <div class="eval-card">
+            <span class="stat-label">2. Efisiensi Langkah</span>
+            <strong id="ev-steps" class="eval-big">—</strong>
+            <small id="ev-steps-sub" class="muted">Rata-rata langkah level menang</small>
+          </div>
+          <div class="eval-card">
+            <span class="stat-label">3. Konvergensi</span>
+            <strong id="ev-conv" class="eval-big">—</strong>
+            <small id="ev-conv-sub" class="muted">Episode menuju stabil</small>
+          </div>
+          <div class="eval-card">
+            <span class="stat-label">4. Efektivitas Pelatihan</span>
+            <strong id="ev-eff" class="eval-big">—</strong>
+            <small id="ev-eff-sub" class="muted">Perubahan awal vs akhir training</small>
+          </div>
+          <div class="eval-card">
+            <span class="stat-label">5. Generalisasi (Unseen)</span>
+            <strong id="ev-gen" class="eval-big">—</strong>
+            <small id="ev-gen-sub" class="muted">Performa level di luar training</small>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>Hasil Evaluasi Per Level</h3>
+            <p id="eval-meta" class="muted small">Klik "Jalankan Evaluasi" untuk menguji checkpoint aktif pada seluruh level.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="trace-table">
+            <thead>
+              <tr>
+                <th>Level</th>
+                <th>Split</th>
+                <th>Status</th>
+                <th>Langkah</th>
+                <th>Reward</th>
+                <th>Inferensi (ms)</th>
+                <th>Baseline Acak</th>
+              </tr>
+            </thead>
+            <tbody id="eval-table-body">
+              <tr><td colspan="7" class="muted center">Belum ada hasil evaluasi.</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>

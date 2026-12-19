@@ -13,10 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"sokoban-fruit-fly/internal/connectome"
+	"sokoban-fruit-fly/internal/eval"
 	"sokoban-fruit-fly/internal/features"
 	"sokoban-fruit-fly/internal/game"
 	"sokoban-fruit-fly/internal/games/sokoban"
@@ -181,6 +183,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/model/predict", s.handlePredict)
 	mux.HandleFunc("/api/model/load-checkpoint", s.handleLoadCheckpoint)
 	mux.HandleFunc("/api/model/reset", s.handleResetPolicy)
+	mux.HandleFunc("/api/eval", s.handleEval)
 	mux.HandleFunc("/api/train/stream", s.handleTrainStream)
 	mux.HandleFunc("/api/train/stop", s.handleTrainStop)
 	mux.HandleFunc("/api/train/last", s.handleTrainLast)
@@ -652,6 +655,146 @@ func (s *Server) handleTrainLast(w http.ResponseWriter, r *http.Request) {
 		"metrics": s.lastMetrics,
 		"trace":   s.lastTrace,
 	})
+}
+
+type EvalRequest struct {
+	NetworkMode          string  `json:"network_mode"`
+	Neurons              int     `json:"neurons"`
+	Seed                 int64   `json:"seed"`
+	MaxSteps             int     `json:"max_steps"`
+	Levels               string  `json:"levels"`
+	TrainedLevels        string  `json:"trained_levels"`
+	ConvergenceWindow    int     `json:"convergence_window"`
+	ConvergenceTolerance float64 `json:"convergence_tolerance"`
+	RandomEpisodes       int     `json:"random_episodes"`
+	SaveReport           bool    `json:"save_report"`
+}
+
+func (s *Server) handleEval(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	req := EvalRequest{
+		MaxSteps:             100,
+		Levels:               "all",
+		ConvergenceTolerance: 5.0,
+	}
+	if r.Method == http.MethodPost && r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	} else {
+		req.NetworkMode = r.URL.Query().Get("network_mode")
+		req.Neurons = parseIntParam(r, "neurons", s.cfg.Neurons)
+		req.Seed = parseInt64Param(r, "seed", s.cfg.Seed)
+		req.MaxSteps = parseIntParam(r, "max_steps", 100)
+		if lvls := r.URL.Query().Get("levels"); lvls != "" {
+			req.Levels = lvls
+		}
+		req.TrainedLevels = r.URL.Query().Get("trained_levels")
+		req.ConvergenceWindow = parseIntParam(r, "convergence_window", 0)
+		req.ConvergenceTolerance = parseFloatParam(r, "convergence_tolerance", 5.0)
+		req.RandomEpisodes = parseIntParam(r, "random_episodes", 0)
+		req.SaveReport = r.URL.Query().Get("save_report") == "true"
+	}
+	if req.MaxSteps <= 0 {
+		req.MaxSteps = 100
+	}
+	if strings.TrimSpace(req.Levels) == "" {
+		req.Levels = "all"
+	}
+
+	var evalLevels []train.Level
+	if strings.EqualFold(strings.TrimSpace(req.Levels), "all") {
+		for _, name := range sokoban.LevelNames() {
+			if b, err := sokoban.Load(name); err == nil {
+				evalLevels = append(evalLevels, train.Level{Name: name, Board: b})
+			}
+		}
+	} else {
+		for _, raw := range strings.Split(req.Levels, ",") {
+			name := strings.TrimSpace(raw)
+			if name == "" {
+				continue
+			}
+			b, err := s.loadBoard(name)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			evalLevels = append(evalLevels, train.Level{Name: name, Board: b})
+		}
+	}
+	if len(evalLevels) == 0 {
+		writeErr(w, http.StatusBadRequest, "tidak ada level evaluasi yang valid")
+		return
+	}
+
+	s.mu.Lock()
+	ex, err := s.getExtractorLocked(req.NetworkMode, req.Seed, req.Neurons)
+	if err != nil {
+		s.mu.Unlock()
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	mode := s.activeMode
+	var pol *readout.Policy
+	ckptSource := s.policySource
+	if s.activePolicy != nil && s.policyTrained && s.activePolicy.Dimension == ex.Dimension() {
+		pol = clonePolicy(s.activePolicy)
+	} else {
+		diskCkpt := filepath.Join(s.cfg.OutputDir, "checkpoint.json")
+		if loaded, lerr := readout.Load(diskCkpt); lerr == nil && loaded.Dimension == ex.Dimension() {
+			pol = loaded
+			ckptSource = diskCkpt
+		} else {
+			pol = readout.New(ex.Dimension())
+			ckptSource = "belum dilatih"
+		}
+	}
+	var trainingMetrics []train.Metric
+	if len(s.lastMetrics) > 0 {
+		trainingMetrics = append([]train.Metric(nil), s.lastMetrics...)
+	}
+	s.mu.Unlock()
+
+	if len(trainingMetrics) == 0 {
+		if loaded, lerr := eval.LoadTrainingMetrics(filepath.Join(s.cfg.OutputDir, "training.json")); lerr == nil {
+			trainingMetrics = loaded
+		}
+	}
+
+	var trainedLevels []string
+	for _, raw := range strings.Split(req.TrainedLevels, ",") {
+		if name := strings.TrimSpace(raw); name != "" {
+			trainedLevels = append(trainedLevels, name)
+		}
+	}
+
+	seed := req.Seed
+	if seed == 0 {
+		seed = s.cfg.Seed
+	}
+	report, err := eval.RunSuite(evalLevels, pol, ex, eval.SuiteOptions{
+		Mode:                 mode,
+		Checkpoint:           ckptSource,
+		MaxSteps:             req.MaxSteps,
+		TrainingMetrics:      trainingMetrics,
+		TrainedLevels:        trainedLevels,
+		ConvergenceWindow:    req.ConvergenceWindow,
+		ConvergenceTolerance: req.ConvergenceTolerance,
+		RandomEpisodes:       req.RandomEpisodes,
+		Seed:                 seed,
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if req.SaveReport {
+		if err := os.MkdirAll(s.cfg.OutputDir, 0755); err == nil {
+			_ = eval.SaveReport(filepath.Join(s.cfg.OutputDir, "evaluation.json"), report)
+		}
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 func parseIntParam(r *http.Request, key string, def int) int {

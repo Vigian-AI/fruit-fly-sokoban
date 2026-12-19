@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sokoban Fruit Fly — Lab Interaktif</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 36 36" width="28" height="28">
+          <ellipse cx="14" cy="14" rx="7" ry="4" transform="rotate(-25 14 14)" fill="#7dd3fc" opacity="0.75"/>
+          <ellipse cx="22" cy="14" rx="7" ry="4" transform="rotate(25 22 14)" fill="#7dd3fc" opacity="0.75"/>
+          <ellipse cx="18" cy="21" rx="5.5" ry="7.5" fill="#f59e0b"/>
+          <circle cx="18" cy="12" r="4.2" fill="#d97706"/>
+          <circle cx="16.2" cy="11.2" r="1.6" fill="#ef4444"/>
+          <circle cx="19.8" cy="11.2" r="1.6" fill="#ef4444"/>
+        </svg>
+      </div>
+      <div>
+        <h1>Sokoban Fruit Fly</h1>
+        <p class="subtitle">Reinforcement Learning dengan Retina &amp; Connectome <em>Drosophila melanogaster</em></p>
+      </div>
+    </div>
+
+    <div class="status-pills">
+      <span id="pill-mode" class="pill">Mode: lightweight</span>
+      <span id="pill-policy" class="pill pill-warn">Policy: Belum dilatih</span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="play" role="tab" aria-selected="true">
+      <span class="tab-dot"></span> Main Sendiri
+    </button>
+    <button class="tab" data-tab="model" role="tab" aria-selected="false">
+      <span class="tab-dot"></span> Model Bermain
+    </button>
+    <button class="tab" data-tab="learn" role="tab" aria-selected="false">
+      <span class="tab-dot"></span> Cara ML Belajar
+    </button>
+  </nav>
+
+  <main class="container">
+    <!-- ==================== TAB 1: MAIN SENDIRI ==================== -->
+    <section id="tab-play" class="tab-panel active">
+      <div class="grid-main">
+        <div class="card board-card">
+          <div class="card-header">
+            <div>
+              <h2>Mainkan Sokoban Secara Manual</h2>
+              <p class="muted">Gunakan tombol panah / <strong>WASD</strong>, <strong>Z</strong> undo, <strong>R</strong> reset.</p>
+            </div>
+            <div class="controls-inline">
+              <label for="play-level">Level</label>
+              <select id="play-level" class="select"></select>
+              <button id="play-undo" class="btn btn-secondary">Undo</button>
+              <button id="play-reset" class="btn btn-secondary">Reset</button>
+            </div>
+          </div>
+
+          <div class="gen-bar">
+            <span class="small muted"><strong>Level Baru (Halangan Wall Acak):</strong></span>
+            <label class="small muted">W <input id="gen-width" class="input input-xs" type="number" min="5" max="12" value="8" /></label>
+            <label class="small muted">H <input id="gen-height" class="input input-xs" type="number" min="5" max="10" value="6" /></label>
+            <label class="small muted">Box <input id="gen-boxes" class="input input-xs" type="number" min="1" max="3" value="1" /></label>
+            <label class="small muted">Wall <input id="gen-walls" class="input input-xs" type="number" min="1" max="16" value="5" /></label>
+            <button id="btn-gen-level" class="btn btn-small btn-primary">+ Buat Level Acak</button>
+            <span id="gen-status" class="small muted"></span>
+          </div>
+
+          <div class="stats-row">
+            <div class="stat-box">
+              <span class="stat-label">Langkah</span>
+              <span id="play-steps" class="stat-val">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Total Reward</span>
+              <span id="play-reward" class="stat-val">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Box di Target</span>
+              <span id="play-boxes" class="stat-val">0/0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Status</span>
+              <span id="play-status" class="stat-badge badge-neutral">Bermain</span>
+            </div>
+          </div>
+
+          <div class="board-stage">
+            <div id="play-board" class="sokoban-board" tabindex="0" aria-label="Papan Sokoban manual"></div>
+          </div>
+
+          <div id="play-banner" class="banner hidden"></div>
+
+          <div class="dpad-wrap">
+            <div class="dpad" aria-label="Kontrol arah">
+              <div></div>
+              <button class="dpad-btn" data-dir="UP" title="Atas (W / ↑)">▲</button>
+              <div></div>
+              <button class="dpad-btn" data-dir="LEFT" title="Kiri (A / ←)">◀</button>
+              <button class="dpad-btn" data-dir="DOWN" title="Bawah (S / ↓)">▼</button>
+              <button class="dpad-btn" data-dir="RIGHT" title="Kanan (D / →)">▶</button>
+            </div>
+            <div class="legend">
+              <span><i class="leg-wall"></i> Dinding (#)</span>
+              <span><i class="leg-target"></i> Target (.)</span>
+              <span><i class="leg-box"></i> Box ($)</span>
+              <span><i class="leg-box-ok"></i> Box di Target (*)</span>
+              <span><i class="leg-player"></i> Fruit Fly (@/+)</span>
+            </div>
+          </div>
+        </div>
+
+        <aside class="side-stack">
+          <div class="card">
+            <h3>Riwayat Langkah</h3>
+            <div id="play-history" class="history-strip">
+              <span class="muted small">Belum ada langkah.</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Input ke Agen (4 Channel State)</h3>
+            <p class="muted small">Agen tidak melihat gambar lucu—ia menerima 4 matriks biner ini secara terpisah:</p>
+            <div id="play-channels" class="channels-grid"></div>
+          </div>
+
+          <div class="card">
+            <h3>Aturan Reward RL</h3>
+            <ul class="rules-list">
+              <li><span>Langkah legal bergerak</span><strong class="neg">-1</strong></li>
+              <li><span>Langkah legal tidak bergerak</span><strong class="neg">-2</strong></li>
+              <li><span>Semua box di target (Menang)</span><strong class="pos">+100</strong></li>
+              <li><span>Deadlock (box terjebak di sudut)</span><strong class="neg">-10</strong></li>
+            </ul>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: MODEL BERMAIN ==================== -->
+    <section id="tab-model" class="tab-panel">
+      <div class="grid-main">
+        <div class="card board-card">
+          <div class="card-header">
+            <div>
+              <h2>Tonton Model Memainkan Game</h2>
+              <p class="muted">Aksi dipilih secara <em>greedy</em>: aksi legal dengan probabilitas tertinggi.</p>
+            </div>
+            <div class="controls-inline">
+              <label for="model-level">Level</label>
+              <select id="model-level" class="select"></select>
+              <label for="model-network">Jaringan</label>
+              <select id="model-network" class="select">
+                <option value="lightweight">lightweight (LIF cepat)</option>
+                <option value="connectome">connectome (FlyEM MaleCNS)</option>
+              </select>
+              <label for="model-neurons">Neuron</label>
+              <select id="model-neurons" class="select" title="Jumlah neuron untuk mode lightweight">
+                <option value="64">64</option>
+                <option value="128">128</option>
+                <option value="256" selected>256</option>
+                <option value="512">512</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="stats-row">
+            <div class="stat-box">
+              <span class="stat-label">Langkah</span>
+              <span id="model-steps" class="stat-val">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Total Reward</span>
+              <span id="model-reward" class="stat-val">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Estimasi V(s)</span>
+              <span id="model-value" class="stat-val">0.00</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Status</span>
+              <span id="model-status" class="stat-badge badge-neutral">Siap</span>
+            </div>
+          </div>
+
+          <div class="board-stage">
+            <div id="model-board" class="sokoban-board" aria-label="Papan Sokoban model"></div>
+          </div>
+
+          <div id="model-banner" class="banner hidden"></div>
+
+          <div class="playback-bar">
+            <button id="model-play" class="btn btn-primary">▶ Jalankan</button>
+            <button id="model-step" class="btn btn-secondary">⏭ 1 Langkah</button>
+            <button id="model-reset" class="btn btn-secondary">↺ Reset</button>
+            <div class="speed-control">
+              <label for="model-speed">Kecepatan</label>
+              <input id="model-speed" type="range" min="60" max="900" step="20" value="320" />
+              <span id="model-speed-label" class="small muted">320 ms</span>
+            </div>
+          </div>
+        </div>
+
+        <aside class="side-stack">
+          <div class="card">
+            <div class="card-header-tight">
+              <h3>Status Model</h3>
+              <button id="btn-load-ckpt" class="btn btn-small btn-secondary">Muat Checkpoint</button>
+            </div>
+            <p id="model-source-info" class="small muted">Memuat status...</p>
+            <div class="btn-row">
+              <button id="btn-go-train" class="btn btn-small btn-primary">Latih Model di Tab Belajar →</button>
+              <button id="btn-reset-policy" class="btn btn-small btn-secondary">Reset Bobot</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Probabilitas Policy π(a|s)</h3>
+            <p class="muted small">Logit <code>z = Wx + b</code>. Aksi ilegal dimask sebelum softmax.</p>
+            <div id="model-probs" class="prob-bars"></div>
+          </div>
+
+          <div class="card">
+            <h3>Aktivitas Spike (Readout Vector x)</h3>
+            <p class="muted small">Vektor fitur dari jaringan beku (frozen LIF / MaleCNS) <span id="model-feat-dim"></span>.</p>
+            <div id="model-spikes" class="spike-grid"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: CARA ML BELAJAR ==================== -->
+    <section id="tab-learn" class="tab-panel">
+      <!-- Live Training Lab -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Lab Training Interaktif (REINFORCE Langsung)</h2>
+            <p class="muted">Latih policy linear langsung dari browser dan lihat bagaimana reward, langkah, dan tingkat keberhasilan berubah setiap episode.</p>
+          </div>
+          <div class="btn-row">
+            <button id="train-start" class="btn btn-primary">Mulai Training</button>
+            <button id="train-stop" class="btn btn-danger" disabled>Hentikan</button>
+          </div>
+        </div>
+
+        <div class="train-controls">
+          <div class="field">
+            <label for="train-level">Level</label>
+            <select id="train-level" class="select"></select>
+          </div>
+          <div class="field">
+            <label for="train-network">Mode Jaringan</label>
+            <select id="train-network" class="select">
+              <option value="lightweight">lightweight (cepat)</option>
+              <option value="connectome">connectome (FlyEM MaleCNS)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="train-neurons">Neuron (LIF)</label>
+            <select id="train-neurons" class="select">
+              <option value="64">64</option>
+              <option value="128">128</option>
+              <option value="256" selected>256 (disarankan)</option>
+              <option value="512">512</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="train-episodes">Episodes</label>
+            <input id="train-episodes" class="input" type="number" min="10" max="100000" value="800" />
+          </div>
+          <div class="field">
+            <label for="train-maxsteps">Max Steps</label>
+            <input id="train-maxsteps" class="input" type="number" min="10" max="200" value="50" />
+          </div>
+          <div class="field">
+            <label for="train-lr">Learning Rate</label>
+            <input id="train-lr" class="input" type="number" step="0.01" min="0.001" max="0.5" value="0.08" />
+          </div>
+          <div class="field">
+            <label for="train-gamma">Gamma (γ)</label>
+            <input id="train-gamma" class="input" type="number" step="0.01" min="0.5" max="0.999" value="0.99" />
+          </div>
+          <div class="field">
+            <label for="train-seed">Seed</label>
+            <input id="train-seed" class="input" type="number" min="1" value="1" />
+          </div>
+          <div class="field checkbox-field">
+            <label title="Melanjutkan bobot dari checkpoint level ini (tidak mulai dari nol)"><input id="train-resume" type="checkbox" /> Lanjutkan dari checkpoint</label>
+          </div>
+          <div class="field checkbox-field">
+            <label title="Memberi bonus +20 saat box masuk target, +2 tiap mendekati target, dan penalti -1.5 jika mengulang posisi yang sama"><input id="train-shaping" type="checkbox" checked /> Aktifkan Reward Shaping</label>
+          </div>
+          <div class="field checkbox-field">
+            <label><input id="train-save" type="checkbox" checked /> Simpan ke <code>results/checkpoint.json</code></label>
+          </div>
+        </div>
+
+        <div class="stats-row">
+          <div class="stat-box">
+            <span class="stat-label">Episode</span>
+            <span id="tr-ep" class="stat-val">0 / 0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Success Rate</span>
+            <span id="tr-winrate" class="stat-val">0%</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Rata-rata Reward (20 ep)</span>
+            <span id="tr-avg-reward" class="stat-val">—</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Rata-rata Langkah (20 ep)</span>
+            <span id="tr-avg-steps" class="stat-val">—</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Status</span>
+            <span id="tr-status" class="stat-badge badge-neutral">Menunggu</span>
+          </div>
+        </div>
+
+        <div class="charts-grid">
+          <div class="chart-card">
+            <div class="chart-title">
+              <span>Reward per Episode</span>
+              <span class="small muted"><i class="dot-amber"></i> Episode &nbsp; <i class="dot-emerald"></i> Moving Avg (10)</span>
+            </div>
+            <svg id="chart-reward" class="chart-svg" viewBox="0 0 500 180"></svg>
+          </div>
+          <div class="chart-card">
+            <div class="chart-title">
+              <span>Langkah per Episode &amp; Hasil</span>
+              <span class="small muted"><i class="dot-emerald"></i> Menang &nbsp; <i class="dot-red"></i> Deadlock &nbsp; <i class="dot-sky"></i> Timeout</span>
+            </div>
+            <svg id="chart-steps" class="chart-svg" viewBox="0 0 500 180"></svg>
+          </div>
+        </div>
+
+        <div id="train-done-banner" class="banner hidden"></div>
+      </div>
+
+      <!-- Architecture Pipeline Interactive Guide -->
+      <div class="card">
+        <h2>Bagaimana Cara Machine Learning Belajar di Project Ini?</h2>
+        <p class="muted">Klik setiap tahap di bawah untuk melihat bagaimana informasi mengalir dari papan Sokoban hingga pembaruan bobot policy.</p>
+
+        <div class="pipeline" id="pipeline-steps">
+          <button class="pipe-node active" data-stage="state">
+            <span class="pipe-num">1</span>
+            <strong>State (4 Channel)</strong>
+            <small>Dinding, Target, Box, Player</small>
+          </button>
+          <span class="pipe-arrow">→</span>
+          <button class="pipe-node" data-stage="retina">
+            <span class="pipe-num">2</span>
+            <strong>Retina Encoder</strong>
+            <small>Arus ke Neuron Sensor</small>
+          </button>
+          <span class="pipe-arrow">→</span>
+          <button class="pipe-node" data-stage="network">
+            <span class="pipe-num">3</span>
+            <strong>Jaringan Beku</strong>
+            <small>LIF / FlyEM MaleCNS</small>
+          </button>
+          <span class="pipe-arrow">→</span>
+          <button class="pipe-node" data-stage="policy">
+            <span class="pipe-num">4</span>
+            <strong>Masked Policy</strong>
+            <small>z = Wx + b → Softmax</small>
+          </button>
+          <span class="pipe-arrow">→</span>
+          <button class="pipe-node" data-stage="reinforce">
+            <span class="pipe-num">5</span>
+            <strong>REINFORCE</strong>
+            <small>A_t = G_t - V(s_t)</small>
+          </button>
+        </div>
+
+        <div id="stage-detail" class="stage-detail"></div>
+      </div>
+
+      <!-- Single Episode Trace -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>Bedah 1 Episode Terakhir (Step → Return → Advantage)</h3>
+            <p class="muted">Setelah episode selesai, setiap langkah dinilai dengan <code>G_t</code> (reward masa depan terdiskon) dan dibandingkan dengan tebakan baseline <code>V(s_t)</code>.</p>
+          </div>
+          <span class="small muted">A<sub>t</sub> &gt; 0: naikkan peluang aksi &bull; A<sub>t</sub> &lt; 0: turunkan peluang aksi</span>
+        </div>
+        <div class="table-wrap">
+          <table class="trace-table">
+            <thead>
+              <tr>
+                <th>Step</th>
+                <th>Aksi</th>
+                <th>Reward (r<sub>t</sub>)</th>
+                <th>Return (G<sub>t</sub>)</th>
+                <th>Baseline V(s<sub>t</sub>)</th>
+                <th>Advantage (A<sub>t</sub>)</th>
+                <th>Interpretasi</th>
+              </tr>
+            </thead>
+            <tbody id="trace-body">
+              <tr><td colspan="7" class="muted center">Jalankan training di atas untuk melihat rincian episode terakhir.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Frozen vs Trainable Comparison -->
+      <div class="two-col">
+        <div class="card">
+          <h3>Apa yang Beku (Frozen)?</h3>
+          <ul class="info-list">
+            <li><strong>Retina Encoder</strong>: mengubah 4 channel posisi papan menjadi arus input sensor.</li>
+            <li><strong>Spiking Network</strong>: baik mode <code>lightweight</code> (random LIF berbobot tetap) maupun mode <code>connectome</code> (164.606 neuron FlyEM MaleCNS v1.0).</li>
+            <li>Bobot sinaptik ini <strong>tidak berubah</strong> saat training—mereka bertindak sebagai <em>feature extractor</em> biologis tetap.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Apa yang Dipelajari (Trainable)?</h3>
+          <ul class="info-list">
+            <li><strong>Policy Linear (<code>W</code>, <code>b</code>)</strong>: memetakan vektor aktivitas neuron <code>x</code> ke skor 4 aksi (<code>UP</code>, <code>DOWN</code>, <code>LEFT</code>, <code>RIGHT</code>).</li>
+            <li><strong>Value Baseline (<code>ValueWeights</code>, <code>ValueBias</code>)</strong>: menebak total return <code>V(s)</code> agar variansi pembaruan gradien lebih rendah.</li>
+            <li>Pembaruan dilakukan <strong>sekali di akhir setiap episode</strong> (<em>on-policy Monte Carlo</em>).</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

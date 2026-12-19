@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"sokoban-fruit-fly/internal/readout"
 	"sokoban-fruit-fly/internal/retina"
 	"sokoban-fruit-fly/internal/train"
+	"sokoban-fruit-fly/internal/web"
 )
 
 func main() {
@@ -41,12 +43,14 @@ func main() {
 		featuresCommand(os.Args[2:])
 	case "play":
 		playCommand(os.Args[2:])
+	case "web":
+		webCommand(os.Args[2:])
 	default:
 		usage()
 	}
 }
 
-func usage() { fmt.Println("fly {games|download|build|features|train|eval|play} [options]") }
+func usage() { fmt.Println("fly {games|download|build|features|train|eval|play|web} [options]") }
 
 func extractConfigPath(args []string) string {
 	path := config.DefaultPath
@@ -619,6 +623,42 @@ func playCommand(args []string) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		fmt.Printf("\n%s\nlevel=%s won=%v\n", b.Render(s), lvl.Name, b.Won(s))
+	}
+}
+
+func webCommand(args []string) {
+	cfgPath, appCfg, err := loadCommandConfig(args)
+	if err != nil {
+		fatal(err)
+	}
+	fs := flag.NewFlagSet("web", flag.ExitOnError)
+	_ = fs.String("config", cfgPath, "path to JSON configuration file")
+	addr := fs.String("addr", ":8080", "HTTP listen address")
+	graphDir := fs.String("graph-dir", appCfg.GraphDir, "directory containing graph.bin and meta.json")
+	out := fs.String("output-dir", appCfg.OutputDir, "output directory for checkpoints and training logs")
+	neurons := fs.Int("neurons", appCfg.Neurons, "default number of simulated neurons (lightweight mode)")
+	seed := fs.Int64("seed", appCfg.Seed, "random seed")
+	ticks := fs.Int("connectome-ticks", appCfg.ConnectomeTicks, "simulation ticks for connectome mode")
+	fs.Parse(args)
+
+	srv := web.NewServer(web.Config{
+		Addr:            *addr,
+		GraphDir:        *graphDir,
+		OutputDir:       *out,
+		Neurons:         *neurons,
+		Seed:            *seed,
+		ConnectomeTicks: *ticks,
+	})
+	url := *addr
+	if strings.HasPrefix(url, ":") {
+		url = "http://localhost" + url
+	} else if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		url = "http://" + url
+	}
+	fmt.Printf("Sokoban Fruit Fly Web UI berjalan di %s\n", url)
+	fmt.Println("Tekan Ctrl+C untuk berhenti.")
+	if err := http.ListenAndServe(*addr, srv.Handler()); err != nil {
+		fatal(err)
 	}
 }
 
